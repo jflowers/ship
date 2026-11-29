@@ -656,5 +656,5 @@ steps and `settings-sync.sh` against a fake `gh`.
 
 ## Roadmap
 
-- A GitHub App token for tap pushes instead of `HOMEBREW_TAP_TOKEN`
-- gh-hud: a Releases view, and `toolkit.toml` generated from `repos.yaml`
+- gh-hud: `toolkit.toml` generated from `repos.yaml` (its Releases view
+  shipped in jflowers/gh-hud#222)

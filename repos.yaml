@@ -85,7 +85,7 @@ repos:
     kinds: [go-cli, cask]
     secrets: [macos-sign]
     tap: unbound-force/homebrew-tap
-    workflow: go-release.yml@v0.10.0 # unbound-force/dewey#246, #269, #279
+    workflow: go-release.yml@v0.12.0 # unbound-force/dewey#246, #269, #279, #290
     notes: >-
       its cask's postflight_steps come from a custom_block (dewey#273), live
       in the tap since v3.10.0 (the deprecated `postflight do` hook is gone);
@@ -96,7 +96,7 @@ repos:
     kinds: [go-cli, cask]
     secrets: [macos-sign]
     tap: unbound-force/homebrew-tap
-    workflow: go-release.yml@v0.10.0 # unbound-force/gaze#362, #392, #403, #416
+    workflow: go-release.yml@v0.12.0 # unbound-force/gaze#362, #392, #403, #416, #433
     notes: >-
       keeps three release gates of its own; go_install checks its mise package
       after each release (replacing its post-release-install-check.yml), and

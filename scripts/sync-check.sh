@@ -2,7 +2,7 @@
 # Checks each repo in repos.yaml against its own workflows: that it calls
 # the ship workflows repos.yaml lists, which ship tag its pin is, and that
 # it passes what its entry implies (the tap, the signing secrets, the
-# post-release checks). Prints a Markdown report; exits 1 if any repo has a
+# post-release checks), and that it passes each secret under its own name. Prints a Markdown report; exits 1 if any repo has a
 # problem. Reads only.
 #
 #   scripts/sync-check.sh                 fetch each repo's workflows with gh
@@ -120,6 +120,22 @@ for repo in $(yq '.repos | keys | .[]' "$repos_yaml"); do
       elif [ "$got" != "${mise#go:}" ]; then issues+=("\`go_install\` is $got; mise installs ${mise#go:}"); fi
     fi
   fi
+  # Every repo hands ship the same secrets the same way: each under its
+  # own name, and no MACOS_SIGN_IDENTITY (ship finds it in the .p12). One
+  # name per secret is what lets one org secret, or one secrets-sync run,
+  # serve every repo.
+  for w in go-release.yml mac-app-release.yml; do
+    while read -r f job; do
+      while IFS=$'\t' read -r k v; do
+        if [ "$k" = MACOS_SIGN_IDENTITY ]; then
+          issues+=("passes MACOS_SIGN_IDENTITY to $w; ship finds the identity in the .p12")
+        elif [ "${v// /}" != "\${{secrets.$k}}" ]; then
+          issues+=("passes $w's $k from \`$v\`, not \`secrets.$k\`")
+        fi
+      done < <(yq -r ".jobs[\"$job\"].secrets | select(tag == \"!!map\") | to_entries[] | .key + \"\t\" + .value" "$f")
+    done < <(awk -v w="$w" '$3 == w {print $1, $2}' "$t/calls" | sort -u)
+  done
+
   # A secret set is used if its secrets are read anywhere in the repo's
   # workflows: passed to ship, or used in the caller's own jobs.
   for set in $(yq "$e.secrets // [] | .[]" "$repos_yaml"); do

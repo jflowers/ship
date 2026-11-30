@@ -89,6 +89,16 @@ if ! run && grep -q "doesn't use secret MACOS_NOTARY_KEY (macos-sign)" "$t/out";
   ok "a missing secret fails"
 else fail "a missing secret fails"; fi
 
+repo "$entry" "$(caller $new | sed 's|secrets.HOMEBREW_TAP_TOKEN|secrets.HOMEBREW_TAP_GITHUB_TOKEN|')"
+if ! run && grep -q "passes go-release.yml's HOMEBREW_TAP_TOKEN from \`\${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}\`, not \`secrets.HOMEBREW_TAP_TOKEN\`" "$t/out"; then
+  ok "a secret passed under another name fails"
+else fail "a secret passed under another name fails"; fi
+
+repo "$entry" "$(caller $new '' '      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}')"
+if ! run && grep -q 'passes MACOS_SIGN_IDENTITY to go-release.yml' "$t/out"; then
+  ok "passing MACOS_SIGN_IDENTITY fails"
+else fail "passing MACOS_SIGN_IDENTITY fails"; fi
+
 # A secret the caller's own job uses (gh-hud's APK) counts.
 repo "$entry" "$(caller $new '' '  own:
     runs-on: ubuntu-latest

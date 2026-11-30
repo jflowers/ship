@@ -98,9 +98,7 @@ repos:
     tap: unbound-force/homebrew-tap
     workflow: go-release.yml@v0.10.0 # unbound-force/gaze#362, #392, #403, #416
     notes: >-
-      its tap token is the repo secret HOMEBREW_TAP_GITHUB_TOKEN, mapped to
-      HOMEBREW_TAP_TOKEN in its caller (the sync leaves it alone); keeps
-      three release gates of its own; go_install checks its mise package
+      keeps three release gates of its own; go_install checks its mise package
       after each release (replacing its post-release-install-check.yml), and
       tap_install_check runs `gaze --version` from the tap (first at v2.6.0)
     mise: go:github.com/unbound-force/gaze/v2/cmd/gaze

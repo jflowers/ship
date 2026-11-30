@@ -581,7 +581,10 @@ scope (`gh auth refresh -s admin:org`). Rotating the Developer ID or notary
 key is: update the `.age` file, `chezmoi apply`, `secrets-sync.sh --apply`.
 
 `MACOS_SIGN_IDENTITY` isn't synced: `go-release.yml` and
-`mac-app-release.yml` read it from the .p12.
+`mac-app-release.yml` read it from the .p12. Callers pass every secret
+under its own name (`HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}`)
+and don't pass `MACOS_SIGN_IDENTITY`; the sync check fails otherwise. The
+unbound-force repos get all six from org secrets.
 
 Since callers hand these secrets to code in this repo, pin `uses:` to a
 SHA, never `@main`, and keep `main` protected.

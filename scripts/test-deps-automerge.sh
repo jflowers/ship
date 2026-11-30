@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs deps-automerge.yml's decide and gate steps (read out with yq, so the
+# Runs deps-automerge.yml's decide, trust and gate steps (read out with yq, so the
 # workflow stays the only copy) and settings-sync.sh, against a fake gh
 # that answers `gh api <path> --jq <expr>` from fixture JSON and logs
 # writes.
@@ -9,7 +9,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 wf=$here/../.github/workflows/deps-automerge.yml
 decide=$(yq '.jobs.automerge.steps[] | select(.id == "decide") | .run' "$wf")
 gate=$(yq '.jobs.automerge.steps[] | select(.id == "gate") | .run' "$wf")
-[ -n "$decide" ] && [ -n "$gate" ] || { echo "no decide/gate step in $wf"; exit 1; }
+trust=$(yq '.jobs.automerge.steps[] | select(.id == "trust") | .run' "$wf")
+[ -n "$decide" ] && [ -n "$gate" ] && [ -n "$trust" ] || { echo "no decide/gate/trust step in $wf"; exit 1; }
 
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
@@ -31,6 +32,7 @@ while (($#)); do
     --input) input=1; shift ;;
     --jq) jq_expr=$2; shift ;;
     --silent) jq_expr=empty ;;
+    --paginate) ;;
     *) path=$1 ;;
   esac
   shift
@@ -75,6 +77,62 @@ check_decide $P minor "[]" "true false" "no dependencies isn't owned"
 if decide $P sometimes "$(dep jflowers/ship)" >/dev/null; then
   fail "decide: rejects a bad max_update_type"
 else ok "decide: rejects a bad max_update_type"; fi
+
+# --- trust ------------------------------------------------------------------
+H=1111111aaaa OLD=0000000bbbb
+pr() { # <head> [auto-merge enabled by]
+  jq -n --arg h "$1" --arg by "${2:-}" '{head: {sha: $h}, auto_merge: (if $by == "" then null
+    else {enabled_by: {login: $by}} end)}' | api repos/o/r/pulls/7
+}
+commits() { jq -cn '[$ARGS.positional[] | {author: {login: .}}]' --args "$@" | api repos/o/r/pulls/7/commits; }
+reviews() { # <login:STATE:commit>...
+  jq -cn '[$ARGS.positional[] | split(":") | {user: {login: .[0]}, state: .[1], commit_id: .[2]}]' \
+    --args "$@" | api repos/o/r/pulls/7/reviews
+}
+trust() { # [trusted] [event head] -> prints "merge disable"
+  : >"$t/o"
+  REPO=o/r NUMBER=7 EVENT_HEAD=${2:-$H} TRUSTED=${1-uf-divisor[bot] jflowers} GITHUB_OUTPUT=$t/o \
+    bash -c "$trust" >"$t/out" 2>&1 || return 1
+  echo "$(sed -n 's/^merge=//p' "$t/o" | tail -1) $(sed -n 's/^disable=//p' "$t/o")"
+}
+check_trust() { # <want "merge disable"> <label> [trusted] [event head]
+  if [ "$(trust "${@:3}")" = "$1" ]; then ok "trust: $2"; else fail "trust: $2"; fi
+}
+pr $H; commits 'dependabot[bot]'
+reviews "uf-divisor[bot]:APPROVED:$H"
+check_trust "true false" "approved by a listed reviewer merges"
+if grep -q "^head=$H$" "$t/o"; then ok "trust: merges at the approved head"; else fail "trust: merges at the approved head"; fi
+reviews "someone:APPROVED:$H"
+check_trust "false false" "approved by an unlisted login doesn't merge"
+reviews "uf-divisor[bot]:APPROVED:$OLD"
+check_trust "false false" "approval of an older commit doesn't merge"
+reviews "uf-divisor[bot]:APPROVED:$H" "jflowers:CHANGES_REQUESTED:$H"
+check_trust "false false" "a listed reviewer's changes-requested blocks"
+reviews "uf-divisor[bot]:CHANGES_REQUESTED:$OLD" "uf-divisor[bot]:APPROVED:$H"
+check_trust "true false" "a later approval replaces changes-requested"
+reviews "uf-divisor[bot]:APPROVED:$H" "uf-divisor[bot]:COMMENTED:$H"
+check_trust "true false" "a comment after an approval keeps it"
+reviews "uf-divisor[bot]:APPROVED:$H" "uf-divisor[bot]:DISMISSED:$H"
+check_trust "false false" "a dismissed approval doesn't merge"
+reviews "uf-divisor[bot]:APPROVED:$H"; commits 'dependabot[bot]' someone
+check_trust "false false" "a commit from anyone but Dependabot doesn't merge"
+commits 'dependabot[bot]'
+check_trust "false false" "the PR moved after the run started: no merge" "uf-divisor[bot]" "$OLD"
+reviews "uf-divisor[bot]:APPROVED:$OLD"; pr $H 'github-actions[bot]'
+check_trust "false true" "a push after approval turns off its auto-merge"
+pr $H jflowers
+check_trust "false false" "an auto-merge a person turned on is left alone"
+pr $H 'github-actions[bot]'
+check_trust "false false" "no trusted_reviewers: today's behaviour" ""
+if ! trust 'github-actions[bot]' >/dev/null && grep -q "can't list github-actions" "$t/out"; then
+  ok "trust: rejects github-actions[bot]"
+else fail "trust: rejects github-actions[bot]"; fi
+# A major, even approved, never reaches trust: decide says it isn't safe.
+check_decide $J minor "$(dep actions/checkout)" "false false" "third-party major with approval waits"
+if [ "$(yq '.jobs.automerge.steps[] | select(.id == "trust") | .if' "$wf")" = \
+  "steps.decide.outputs.safe == 'true' && steps.decide.outputs.owned == 'false'" ]; then
+  ok "trust: runs only for safe third-party updates"
+else fail "trust: runs only for safe third-party updates"; fi
 
 # --- gate -------------------------------------------------------------------
 gate() { REPO=o/r BASE=main METHOD=${1:-rebase} bash -c "$gate" >"$t/out" 2>&1; }

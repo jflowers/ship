@@ -3,8 +3,9 @@
 # complytime/org-infra's ci_dependencies.yml policy: a safe update from our
 # own orgs gets GitHub auto-merge turned on, so it rebase-merges by itself
 # once the base branch's required checks pass; a safe third-party update
-# is only approved (with approve: true) and a person merges it. Nothing is
-# merged before CI: the run fails when the base branch requires no checks.
+# is only approved (with approve: true) and a person merges it, unless a
+# login in trusted_reviewers approved its current head. Nothing is merged
+# before CI: the run fails when the base branch requires no checks.
 #
 #   meta     dependabot/fetch-metadata: the update type (the highest in a
 #            group) and every dependency in the PR
@@ -14,13 +15,22 @@
 #   review   actions/dependency-review-action, when safe: no known
 #            vulnerabilities in what the PR adds (needs the dependency
 #            graph; scripts/settings-sync.sh turns it on)
-#   gate     when safe and owned: the repo allows auto-merge and the merge
+#   trust    when safe and third-party, with trusted_reviewers: a listed
+#            login approved the PR's current head, no listed login's latest
+#            review requests changes, and every commit is Dependabot's;
+#            otherwise it turns off an auto-merge this workflow turned on
+#   gate     when it will merge: the repo allows auto-merge and the merge
 #            method, and the base branch requires at least one status check
 #            (a ruleset or branch protection)
 #   approve  when safe, with approve: true: for a branch that requires a
 #            review ("Allow GitHub Actions to create and approve pull
 #            requests" on)
-#   merge    when safe and owned: gh pr merge --auto --<merge_method>
+#   merge    when safe and owned, or trusted: gh pr merge --auto --<merge_method>
+#
+# trusted_reviewers needs `pull_request_review` (submitted, dismissed) in the
+# caller's `on:`, since an approval comes after the PR opens. A push to the
+# PR runs it again, and a review there no longer counts: the approval must be
+# for the head commit.
 #
 # org-infra's 24h release-age gate is Dependabot's own `cooldown` here (set
 # it in .github/dependabot.yml, with our orgs excluded, as org-infra skips
@@ -53,19 +63,26 @@ on:
         description: Approve safe updates, for a branch that requires a review.
         type: boolean
         default: false
+      trusted_reviewers:
+        description: Space-separated logins whose approval of the head commit lets a safe third-party update merge itself.
+        type: string
+        default: ""
 
 permissions: {}
 
 jobs:
   automerge:
     name: Auto-merge
-    # Dependabot's own PR, from a branch in this repo: a fork's PR or a
-    # person's push to the dependabot branch never gets here.
+    # Dependabot's own PR, from a branch in this repo; a fork's PR never
+    # gets here. Only Dependabot's own pushes run it, unless
+    # trusted_reviewers is set: then a review, or anyone's push, runs it too,
+    # but only the trust step acts on those runs (owned merges and approve
+    # still need github.actor to be Dependabot).
     if: >-
-      github.event_name == 'pull_request' &&
-      github.actor == 'dependabot[bot]' &&
       github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event_name == 'pull_request' || github.event_name == 'pull_request_review') &&
+      (github.actor == 'dependabot[bot]' || inputs.trusted_reviewers != '')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -133,10 +150,76 @@ jobs:
       - if: steps.decide.outputs.safe == 'true' && inputs.dependency_review
         uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
         with:
+          # Explicit, so a pull_request_review run works too.
+          base-ref: ${{ github.event.pull_request.base.sha }}
+          head-ref: ${{ github.event.pull_request.head.sha }}
           comment-summary-in-pr: never
 
+      - id: trust
+        if: steps.decide.outputs.safe == 'true' && steps.decide.outputs.owned == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
+          TRUSTED: ${{ inputs.trusted_reviewers }}
+        run: |
+          set -euo pipefail
+          echo "merge=false" >>"$GITHUB_OUTPUT"
+          if [ -z "${TRUSTED// /}" ]; then
+            echo "no trusted_reviewers; left for a person to merge"
+            echo "disable=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case " $TRUSTED " in
+            *" github-actions[bot] "*)
+              echo "::error::trusted_reviewers can't list github-actions[bot]: with approve: true it approves every safe update"
+              exit 1 ;;
+          esac
+          IFS=$'\t' read -r head enabled_by < <(gh api "repos/$REPO/pulls/$NUMBER" \
+            --jq '[.head.sha, (.auto_merge.enabled_by.login // "-")] | @tsv')
+          authors=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/commits" \
+            --jq '.[] | .author.login // "?"' | sort -u | paste -sd' ' -)
+          # Each listed login's latest review that sets a state.
+          latest=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/reviews" \
+            --jq '.[] | select(.state != "COMMENTED" and .state != "PENDING") | [.user.login, .state, .commit_id] | @tsv' |
+            awk -F'\t' -v t=" $TRUSTED " 'index(t, " " $1 " ") { s[$1] = $2 "\t" $3 }
+              END { for (l in s) print l "\t" s[l] }')
+          approvers=$(awk -F'\t' -v h="$head" '$2 == "APPROVED" && $3 == h { print $1 }' <<<"$latest" | sort | paste -sd' ' -)
+          blockers=$(awk -F'\t' '$2 == "CHANGES_REQUESTED" { print $1 }' <<<"$latest" | sort | paste -sd' ' -)
+
+          why=""
+          if [ "$authors" != "dependabot[bot]" ]; then
+            why="it has commits from $authors, not only Dependabot"
+          elif [ -n "$blockers" ]; then
+            why="$blockers requested changes"
+          elif [ -z "$approvers" ]; then
+            why="no listed reviewer ($TRUSTED) approved ${head:0:7}"
+          fi
+          if [ -n "$why" ]; then
+            echo "::notice::not merging: $why; left for a person"
+            # Turn off only an auto-merge this workflow turned on.
+            if [ "$enabled_by" = "github-actions[bot]" ]; then
+              echo "::notice::turning off the auto-merge an earlier approval turned on"
+              echo "disable=true" >>"$GITHUB_OUTPUT"
+            else
+              echo "disable=false" >>"$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          echo "disable=false" >>"$GITHUB_OUTPUT"
+          if [ "$head" != "$EVENT_HEAD" ]; then
+            echo "::notice::the PR moved to ${head:0:7} after this run started; its own run decides"
+            exit 0
+          fi
+          echo "approved by $approvers at ${head:0:7}; auto-merging"
+          { echo "merge=true"; echo "head=$head"; } >>"$GITHUB_OUTPUT"
+
       - id: gate
-        if: steps.decide.outputs.safe == 'true' && steps.decide.outputs.owned == 'true'
+        if: >-
+          steps.decide.outputs.safe == 'true' &&
+          ((steps.decide.outputs.owned == 'true' && github.actor == 'dependabot[bot]') ||
+          steps.trust.outputs.merge == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -168,7 +251,7 @@ jobs:
           fi
           echo "$BASE requires $((ruleset + classic)) check(s); $METHOD auto-merge is allowed"
 
-      - if: steps.decide.outputs.safe == 'true' && inputs.approve
+      - if: steps.decide.outputs.safe == 'true' && inputs.approve && github.actor == 'dependabot[bot]'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.html_url }}
@@ -176,9 +259,25 @@ jobs:
         run: |
           gh pr review --approve "$PR" --body "Auto-approved: ${TYPE#version-update:semver-} update, no known vulnerabilities."
 
-      - if: steps.decide.outputs.safe == 'true' && steps.decide.outputs.owned == 'true'
+      - if: >-
+          steps.decide.outputs.safe == 'true' && steps.decide.outputs.owned == 'true' &&
+          github.actor == 'dependabot[bot]'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.html_url }}
           METHOD: ${{ inputs.merge_method }}
         run: gh pr merge --auto "--$METHOD" "$PR"
+
+      - if: steps.trust.outputs.merge == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+          METHOD: ${{ inputs.merge_method }}
+          HEAD: ${{ steps.trust.outputs.head }}
+        run: gh pr merge --auto "--$METHOD" --match-head-commit "$HEAD" "$PR"
+
+      - if: steps.trust.outputs.disable == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --disable-auto "$PR"

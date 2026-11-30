@@ -343,8 +343,9 @@ unbound-force, zero-dot-force: their actions and reusable workflows, Go
 modules, `@scope` npm packages) merge themselves once the required checks
 pass. That includes the bumps to a repo's own `jflowers/ship/...@<sha>`
 pins, so each repo picks up a ship release by itself. Third-party
-updates wait a day and a person merges them. Majors, and updates without a
-semver type, always wait for a person.
+updates wait a day and a person merges them, unless a trusted reviewer
+approved them (below). Majors, and updates without a semver type, always
+wait for a person.
 
 **Dependabot.** Add a caller and a cooldown. The cooldown replaces
 org-infra's 24h release-age check: Dependabot doesn't open a PR for a
@@ -385,8 +386,40 @@ Inputs: `owners` (our three orgs), `merge_method` (`rebase`),
 dependency graph, which `settings-sync.sh` turns on), `approve` (false;
 approves every safe update, as org-infra does, for a branch that requires a
 review and with "Allow GitHub Actions to create and approve pull requests"
-on). A merge made with `GITHUB_TOKEN` starts no `push` workflows on the
-default branch.
+on), `trusted_reviewers` (empty). A merge made with `GITHUB_TOKEN` starts
+no `push` workflows on the default branch.
+
+**Trusted reviewers.** With `trusted_reviewers: "uf-divisor[bot]"` (a
+space-separated list of logins; a bot's login ends in `[bot]`), a safe
+third-party update also merges itself once a listed login approves it.
+The approval must be for the PR's head commit, so a push or a Dependabot
+rebase needs a new one. A listed login whose latest review requests changes
+blocks it, and so does a commit from anyone but Dependabot. The same gate
+checks apply, and majors never merge this way. When a PR stops qualifying,
+the next run turns off the auto-merge it turned on; it leaves one a person
+turned on. The reviewer's judgment stays outside ship: ship only acts on
+its approval. `github-actions[bot]` can't be listed, since `approve: true`
+approves as that login.
+
+The approval arrives after the PR opens, so add `pull_request_review` to
+the caller:
+
+```yaml
+on:
+  pull_request:
+  pull_request_review:
+    types: [submitted, dismissed]
+jobs:
+  automerge:
+    uses: jflowers/ship/.github/workflows/deps-automerge.yml@<sha> # vX.Y.Z
+    with:
+      trusted_reviewers: uf-divisor[bot]
+    permissions:
+      contents: write
+      pull-requests: write
+```
+
+Without `trusted_reviewers`, a review starts no job and nothing changes.
 
 **Renovate.** Extend the preset:
 

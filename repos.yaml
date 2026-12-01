@@ -158,7 +158,7 @@ repos:
     secrets: [macos-sign]
     tap: jflowers/homebrew-tools
     workflow: own # release.yml: GoReleaser binaries + macOS signing; not on ship's shared workflow
-    checks: ["build-and-test"] # the CI job id (ci.yml has no job name:), so GitHub auto-merge has a required check
+    checks: ["CI OK"] # ci.yml's always-run aggregate gate (jflowers/get-out#17); scope skips build-and-test on chore PRs, so the gate is the required check
   jflowers/gh-hud:
     kinds: [go-cli, mac-app, cask, android-apk]
     secrets: [macos-sign, android-sign]

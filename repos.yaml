@@ -153,6 +153,12 @@ repos:
     deps: deps-automerge.yml # zero-dot-force/reading-stone#45
 
   # --- jflowers ---
+  jflowers/get-out:
+    kinds: [go-cli, cask]
+    secrets: [macos-sign]
+    tap: jflowers/homebrew-tools
+    workflow: own # release.yml: GoReleaser binaries + macOS signing; not on ship's shared workflow
+    checks: ["build-and-test"] # the CI job id (ci.yml has no job name:), so GitHub auto-merge has a required check
   jflowers/gh-hud:
     kinds: [go-cli, mac-app, cask, android-apk]
     secrets: [macos-sign, android-sign]

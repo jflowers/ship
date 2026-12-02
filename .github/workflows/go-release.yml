@@ -5,7 +5,10 @@
 #   settings      checks the secrets before anything is tagged: signing needs
 #                 all five MACOS_* secrets (MACOS_SIGN_IDENTITY optional) or
 #                 none; some but not all fails, naming the missing ones
-#   preflight     org-infra: semver, tag uniqueness, CI on HEAD, unreleased
+#   wait-ci       waits (up to 30 minutes) for CI on HEAD that's still queued
+#                 or running, so preflight judges finished checks; it never
+#                 fails the release itself
+#   preflight    org-infra: semver, tag uniqueness, CI on HEAD, unreleased
 #                 commits; creates the annotated tag
 #   release       org-infra: GoReleaser (archives, checksums, cosign, SBOMs,
 #                 and the cask as a release asset when the repo makes one)
@@ -190,9 +193,80 @@ jobs:
             echo "cask=${CASK:-$REPO}"
           } >> "$GITHUB_OUTPUT"
 
+  # A release started right after a push finds CI on HEAD still queued or
+  # running, and preflight fails it with "conclusion: null". This waits for
+  # those checks to finish first. It only waits: whether they passed is
+  # preflight's call, so a timeout or an API error warns and goes on. It
+  # always runs (exiting early with skip_ci_checks), because a skipped job
+  # would skip everything after it.
+  wait-ci:
+    name: Wait for CI
+    needs: settings
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      HEAD_SHA: ${{ github.sha }}
+      RUN_ID: ${{ github.run_id }}
+      CI_CHECKS: ${{ inputs.ci_checks }}
+      SKIP: ${{ inputs.skip_ci_checks }}
+      WAIT_MINUTES: "30"
+      POLL_SECONDS: "30"
+    steps:
+      # Tested by scripts/test-wait-ci.sh (via yq) with a fake gh.
+      # Keep the step id and the env interface above.
+      - name: Wait for CI checks on HEAD to finish
+        id: wait
+        run: |
+          set -uo pipefail
+          if [ "$SKIP" = true ]; then
+            echo "::notice::skip_ci_checks is set; not waiting for CI"
+            exit 0
+          fi
+          # With ci_checks, wait for those names; a name with no check run
+          # yet counts as pending for 5 minutes (its workflow may not have
+          # started), then is left for preflight to report. Without, wait
+          # for every check run on HEAD. Either way, ignore this run's own
+          # jobs, which are in progress on the same commit.
+          deadline=$((SECONDS + WAIT_MINUTES * 60))
+          missing_deadline=$((SECONDS + 300))
+          while :; do
+            if ! runs=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/check-runs" --paginate --jq '.check_runs[]' |
+              jq -s --arg own "/actions/runs/$RUN_ID/" '[.[] | select((.details_url // "") | contains($own) | not)]'); then
+              echo "::warning::couldn't list the check runs on $HEAD_SHA; leaving CI to preflight"
+              exit 0
+            fi
+            if [ -n "$CI_CHECKS" ]; then
+              running=$(jq -r --argjson want "$CI_CHECKS" \
+                '$want[] as $n | select(any(.[]; .name == $n and .status != "completed")) | $n' <<<"$runs")
+              missing=$(jq -r --argjson want "$CI_CHECKS" \
+                '$want[] as $n | select(all(.[]; .name != $n)) | $n' <<<"$runs")
+            else
+              running=$(jq -r '.[] | select(.status != "completed") | .name' <<<"$runs" | sort -u)
+              missing=
+            fi
+            if [ -n "$missing" ] && [ "$SECONDS" -ge "$missing_deadline" ]; then
+              echo "::warning::no check run on $HEAD_SHA for: $(paste -sd, - <<<"$missing"); leaving it to preflight"
+              missing=
+            fi
+            if [ -z "$running" ] && [ -z "$missing" ]; then
+              echo "::notice::CI on $HEAD_SHA has finished"
+              exit 0
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::warning::CI on $HEAD_SHA still not finished after ${WAIT_MINUTES}m: $(cat <(echo "$running") <(echo "$missing") | grep . | paste -sd, -); leaving it to preflight"
+              exit 0
+            fi
+            echo "waiting ${POLL_SECONDS}s for: $(cat <(echo "$running") <(echo "$missing") | grep . | paste -sd, -)"
+            sleep "$POLL_SECONDS"
+          done
+
   preflight:
     name: Preflight
-    needs: settings
+    needs: [settings, wait-ci]
     uses: complytime/org-infra/.github/workflows/reusable_release_preflight.yml@8f347ba1aa2c7e9eb3b70e69c1709ddb456cd64a # v0.9.0
     with:
       tag: ${{ inputs.tag }}
@@ -542,15 +616,20 @@ jobs:
           GOMODCACHE=${GOMODCACHE:-$RUNNER_TEMP/gomodcache}
           mkdir -p "$GOBIN" "$GOMODCACHE"
           export GOBIN GOMODCACHE
-          # The proxy can lag a just-pushed tag; the last attempt is fatal.
-          for attempt in 1 2 3 4 5; do
+          # The module proxy and the checksum database (sum.golang.org, which
+          # fetches a new tag from GitHub itself and can fail to for a few
+          # minutes) both lag a just-pushed tag. Back off 15s, 30s, ... 105s:
+          # 7 minutes in all. The last attempt is fatal.
+          attempts=8
+          for ((attempt = 1; ; attempt++)); do
             if go install "$PKG@$TAG"; then break; fi
-            if [ "$attempt" -eq 5 ]; then
-              echo "::error::go install $PKG@$TAG failed after 5 attempts"
+            if [ "$attempt" -eq "$attempts" ]; then
+              echo "::error::go install $PKG@$TAG failed after $attempts attempts"
               exit 1
             fi
-            echo "::warning::go install failed (attempt $attempt); retrying in 30s, the module proxy can lag a new tag"
-            sleep 30
+            delay=$((15 * attempt))
+            echo "::warning::go install failed (attempt $attempt of $attempts); retrying in ${delay}s, the module proxy and checksum database can lag a new tag"
+            sleep "$delay"
           done
           bins=("$GOBIN"/*)
           if [ "${#bins[@]}" -ne 1 ] || [ ! -x "${bins[0]}" ]; then

@@ -22,13 +22,17 @@ releases would stop until the callers were repointed.
    none of them means an unsigned release, and some but not all fails the
    run, naming the missing ones. A `tap` without `HOMEBREW_TAP_TOKEN` fails
    too.
-2. **Preflight** (org-infra): semver, tag uniqueness, CI on HEAD, unreleased
+2. **Wait for CI**: a release started right after a push waits (up to 30
+   minutes) for CI on HEAD that's still queued or running: the `ci_checks`
+   names, or every check run when it's empty. It only waits, and never fails
+   the release itself: whether the checks passed is preflight's call.
+3. **Preflight** (org-infra): semver, tag uniqueness, CI on HEAD, unreleased
    commits; creates the tag.
-3. **GoReleaser** (org-infra): archives, checksums, cosign, SBOMs.
-4. **Sign + notarize macOS**: every `<prefix>_*_darwin_*.tar.gz` is signed with
+4. **GoReleaser** (org-infra): archives, checksums, cosign, SBOMs.
+5. **Sign + notarize macOS**: every `<prefix>_*_darwin_*.tar.gz` is signed with
    the Developer ID, notarized, re-uploaded, and its line in `checksums.txt`
    rewritten. Skipped when no signing secrets are passed.
-5. **Publish cask**: every `sha256` in the cask is set from the final
+6. **Publish cask**: every `sha256` in the cask is set from the final
    `checksums.txt`, the cask is committed in a clone of the tap and checked
    with `brew audit --cask --strict` (on macOS, through a throwaway tap), then
    pushed. A push rejected because another repo pushed to the same tap first
@@ -46,7 +50,8 @@ After the release, two optional checks install it the way users do:
 
 - **`go_install`** (a package, e.g. `github.com/org/tool/v2/cmd/tool`):
   `go install <pkg>@<tag>` from the module proxy with an empty cache
-  (retried, since the proxy can lag a new tag), then the binary's build
+  (retried with backoff for 7 minutes, since the proxy and the checksum
+  database can both lag a new tag), then the binary's build
   info must name that package at the tag; `go_install_check` runs with
   `$BIN` set. This is what `go install` and mise's `go:` backend users get,
   unsigned and built from source.
@@ -624,7 +629,7 @@ gh alias set ship '!'"$PWD"'/bin/gh-ship "$@"'
 
 ```bash
 mise install
-actionlint && shellcheck scripts/*.sh bin/gh-ship && scripts/test-steps.sh && scripts/test-npm-steps.sh && scripts/test-mac-app-steps.sh && scripts/test-container-steps.sh && scripts/test-cue-steps.sh && scripts/test-post-release.sh && scripts/test-npm-bootstrap.sh && scripts/test-secrets-sync.sh && scripts/test-deps-automerge.sh && scripts/test-pr-scope.sh && scripts/test-sync-check.sh && scripts/test-gh-ship.sh
+actionlint && shellcheck scripts/*.sh bin/gh-ship && scripts/test-steps.sh && scripts/test-npm-steps.sh && scripts/test-mac-app-steps.sh && scripts/test-container-steps.sh && scripts/test-cue-steps.sh && scripts/test-post-release.sh && scripts/test-wait-ci.sh && scripts/test-npm-bootstrap.sh && scripts/test-secrets-sync.sh && scripts/test-deps-automerge.sh && scripts/test-pr-scope.sh && scripts/test-sync-check.sh && scripts/test-gh-ship.sh
 scripts/test-audit-cask.sh   # macOS
 ```
 
@@ -645,6 +650,8 @@ fixture `cue.mod/module.cue` files.
 `scripts/test-post-release.sh` runs `go-release.yml`'s post-release `go install`
 check against a fake `go`; `test-audit-cask.sh` also installs a cask from a
 tap by its `owner/homebrew-name` (on CI only).
+`scripts/test-wait-ci.sh` runs `go-release.yml`'s wait-for-CI step against a
+fake `gh`.
 `scripts/test-npm-bootstrap.sh` runs the bootstrap's plan and `--apply`
 against fixture repos, a fake `gh` and a fake `npm`.
 `scripts/test-secrets-sync.sh` runs the sync

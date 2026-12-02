@@ -41,12 +41,12 @@ chmod +x "$t/bin/go"
 pkg=github.com/acme/tool/v2/cmd/tool
 # run [failures]; env INFO_PATH/INFO_VERSION/BINS as set by the caller
 run() {
-  rm -rf "$t/gobin" "$t/cache" && : > "$t/log" && : > "$t/out"
+  rm -rf "$t/gobin" "$t/cache" && : > "$t/log" && : > "$t/out" && : > "$t/sleeps"
   echo "${1:-0}" > "$t/failures"
   (PATH="$t/bin:$PATH" LOG="$t/log" FAILURES="$t/failures" GOBIN="$t/gobin" GOMODCACHE="$t/cache" \
     PKG=$pkg TAG=v2.3.0 GITHUB_OUTPUT="$t/out" RUNNER_TEMP="$t" \
     INFO_PATH=${INFO_PATH:-$pkg} INFO_VERSION=${INFO_VERSION:-v2.3.0} \
-    bash -c "sleep() { :; }; $step") > "$t/err" 2>&1
+    bash -c "sleep() { echo \"\$1\" >> '$t/sleeps'; }; $step") > "$t/err" 2>&1
 }
 
 if run && grep -qxF "bin=$t/gobin/tool" "$t/out" && grep -qxF "$pkg@v2.3.0" "$t/log"; then
@@ -57,9 +57,16 @@ if run 3 && [ "$(wc -l < "$t/log")" -eq 4 ] && grep -c 'attempt' "$t/err" | grep
   ok "retries while the proxy lags"
 else fail "retries while the proxy lags"; fi
 
-if ! run 5 && [ "$(wc -l < "$t/log")" -eq 5 ] && grep -q 'failed after 5 attempts' "$t/err"; then
-  ok "five failed installs fail"
-else fail "five failed installs fail"; fi
+# Backs off 15s, 30s, ...: 7 minutes over the 7 waits, so a checksum
+# database a few minutes behind the tag doesn't fail the release.
+if run 7 && [ "$(paste -sd' ' - < "$t/sleeps")" = "15 30 45 60 75 90 105" ]; then
+  ok "backs off for 7 minutes"
+else fail "backs off for 7 minutes"; fi
+
+if ! run 8 && [ "$(wc -l < "$t/log")" -eq 8 ] && [ "$(wc -l < "$t/sleeps")" -eq 7 ] &&
+  grep -q 'failed after 8 attempts' "$t/err"; then
+  ok "eight failed installs fail"
+else fail "eight failed installs fail"; fi
 
 if ! INFO_VERSION=v2.2.9 run && grep -q "the installed module is 'v2.2.9', not v2.3.0" "$t/err"; then
   ok "another version fails"

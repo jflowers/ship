@@ -152,6 +152,15 @@ repos:
       v0.3.0, GitHub release created by hand)
     deps: deps-automerge.yml # zero-dot-force/reading-stone#45
 
+  zero-dot-force/bump-bot:
+    kinds: [go-cli]
+    workflow: none # nothing released yet; the agent harness will be a Go CLI
+    notes: >-
+      its merge-gate.yml is a reusable workflow callers pin by SHA, not a
+      release (zero-dot-force/bump-bot#1). bump-bot must not need ship to
+      run: ship only builds and releases it. Its private instance,
+      unbound-force/dependency-ops, publishes nothing, so it isn't listed.
+
   # --- jflowers ---
   jflowers/get-out:
     kinds: [go-cli, cask]

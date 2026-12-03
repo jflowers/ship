@@ -74,7 +74,7 @@ repos:
     kinds: [go-cli, cask]
     secrets: [macos-sign]
     tap: unbound-force/homebrew-tap
-    workflow: go-release.yml@v0.10.0 # unbound-force/replicator#176, #197, #211
+    workflow: go-release.yml@v0.13.0 # unbound-force/replicator#176, #197, #211, #231, #233
     notes: >-
       its cask's postflight_steps come from a custom_block (the literal
       {{staged_path}} Homebrew 7 needs), live in the tap since v0.7.1;
@@ -85,7 +85,7 @@ repos:
     kinds: [go-cli, cask]
     secrets: [macos-sign]
     tap: unbound-force/homebrew-tap
-    workflow: go-release.yml@v0.12.0 # unbound-force/dewey#246, #269, #279, #290
+    workflow: go-release.yml@v0.13.0 # unbound-force/dewey#246, #269, #279, #290, #356
     notes: >-
       its cask's postflight_steps come from a custom_block (dewey#273), live
       in the tap since v3.10.0 (the deprecated `postflight do` hook is gone);
@@ -96,7 +96,7 @@ repos:
     kinds: [go-cli, cask]
     secrets: [macos-sign]
     tap: unbound-force/homebrew-tap
-    workflow: go-release.yml@v0.12.0 # unbound-force/gaze#362, #392, #403, #416, #433
+    workflow: go-release.yml@v0.13.0 # unbound-force/gaze#362, #392, #403, #416, #433, #465
     notes: >-
       keeps three release gates of its own; go_install checks its mise package
       after each release (replacing its post-release-install-check.yml), and
@@ -107,7 +107,7 @@ repos:
     kinds: [go-cli, cask, formula]
     secrets: [macos-sign]
     tap: unbound-force/homebrew-tap
-    workflow: go-release.yml@v0.10.0 # unbound-force/unbound-force#1224, #1235
+    workflow: go-release.yml@v0.13.0 # unbound-force/unbound-force#1224, #1235, #1284, #1392
     notes: >-
       formula: unbound-force and a cask_install_check (unbound-force, the uf
       alias); the cask's postflight_steps come from a custom_block, not a
@@ -134,7 +134,7 @@ repos:
   # --- zero-dot-force ---
   zero-dot-force/vibe-check:
     kinds: [go-cli]
-    workflow: go-release.yml@v0.10.0 # zero-dot-force/vibe-check#105, #111, #115
+    workflow: go-release.yml@v0.13.0 # zero-dot-force/vibe-check#105, #111, #115, #133, #135
     notes: go_install checks its mise package after each release (first at v0.4.0)
     mise: go:github.com/zero-dot-force/vibe-check/cmd/vibe-check
     deps: deps-automerge.yml # zero-dot-force/vibe-check#109

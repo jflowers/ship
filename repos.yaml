@@ -117,7 +117,7 @@ repos:
     deps: deps-automerge.yml # unbound-force/unbound-force#1227
   unbound-force/containerfile:
     kinds: [container]
-    workflow: container-image.yml@v0.9.0 # unbound-force/containerfile#15
+    workflow: container-image.yml@v0.13.0 # unbound-force/containerfile#15, #31
     notes: >-
       opencode-dev (build-push.yml) and opencode-base (build-base.yml, weekly;
       re-enabled 2026-11-25 after GitHub disabled it for inactivity) on
@@ -140,11 +140,11 @@ repos:
     deps: deps-automerge.yml # zero-dot-force/vibe-check#109
   zero-dot-force/snake-eyes:
     kinds: [pypi]
-    workflow: tag-release.yml@v0.12.0 # zero-dot-force/snake-eyes#41, #44, #46; PyPI trusted publishing stays in the caller's job
+    workflow: tag-release.yml@v0.13.0 # zero-dot-force/snake-eyes#41, #44, #46, #60; PyPI trusted publishing stays in the caller's job
     deps: deps-automerge.yml # zero-dot-force/snake-eyes#43
   zero-dot-force/reading-stone:
     kinds: [npm]
-    workflow: npm-release.yml@v0.12.0 # zero-dot-force/reading-stone#34, #37, #39, #42, #46, #48
+    workflow: npm-release.yml@v0.13.0 # zero-dot-force/reading-stone#34, #37, #39, #42, #46, #48, #61
     notes: >-
       always staged (stage: "true"; approved on npmjs.com with 2FA), version
       taken from the tag; npm's trusted publisher names release.yml and the
@@ -195,7 +195,7 @@ repos:
     deps: deps-automerge.yml # jflowers/opencode-supervisor#101
   jflowers/opencode-auto-question:
     kinds: [npm]
-    workflow: npm-release.yml@v0.12.0 # jflowers/opencode-auto-question#42, #44, #45; then Dependabot's ship group #48, #51
+    workflow: npm-release.yml@v0.13.0 # jflowers/opencode-auto-question#42, #44, #45; then Dependabot's ship group #48, #51; #52
     notes: >-
       published directly (personal account, stage: auto); npm's trusted
       publisher names publish.yml, which stays as the caller
@@ -203,7 +203,7 @@ repos:
     deps: deps-automerge.yml # jflowers/opencode-auto-question#47
   jflowers/opencode-session-search:
     kinds: [npm]
-    workflow: npm-release.yml@v0.12.0 # jflowers/opencode-session-search#2, #4, #13; then Dependabot's ship group #18, #20
+    workflow: npm-release.yml@v0.13.0 # jflowers/opencode-session-search#2, #4, #13; then Dependabot's ship group #18, #20; #21
     notes: >-
       publishes as opencode-session-searcher (the unscoped name is
       taken); 0.1.0 bootstrapped with scripts/npm-bootstrap.sh
@@ -212,7 +212,7 @@ repos:
     deps: deps-automerge.yml # jflowers/opencode-session-search#16
   jflowers/opencode-session-notes:
     kinds: [npm]
-    workflow: npm-release.yml@v0.12.0 # jflowers/opencode-session-notes#3, #5, #8; then Dependabot's ship group #14, #16
+    workflow: npm-release.yml@v0.13.0 # jflowers/opencode-session-notes#3, #5, #8; then Dependabot's ship group #14, #16; #17
     notes: >-
       0.1.0 bootstrapped with scripts/npm-bootstrap.sh (trusted
       publisher publish.yml)
@@ -220,7 +220,7 @@ repos:
     deps: deps-automerge.yml # jflowers/opencode-session-notes#13
   jflowers/opencode-research-harness:
     kinds: [npm]
-    workflow: npm-release.yml@v0.12.0 # jflowers/opencode-research-harness#11, #13, #18; then Dependabot's ship group #24, #26
+    workflow: npm-release.yml@v0.13.0 # jflowers/opencode-research-harness#11, #13, #18; then Dependabot's ship group #24, #26; #27
     notes: >-
       made public for provenance; 0.1.0 bootstrapped with
       scripts/npm-bootstrap.sh (trusted publisher publish.yml)

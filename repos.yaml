@@ -166,7 +166,11 @@ repos:
     kinds: [go-cli, cask]
     secrets: [macos-sign]
     tap: jflowers/homebrew-tools
-    workflow: own # release.yml: GoReleaser binaries + macOS signing; not on ship's shared workflow
+    workflow: go-release.yml@v0.13.0 # jflowers/get-out#175
+    notes: >-
+      no go_install check: the module path has no /v2 suffix, so mise
+      installs from the release assets; tap_install_check runs
+      `get-out --version` from the tap
     checks: ["CI OK"] # ci.yml's always-run aggregate gate (jflowers/get-out#17); scope skips build-and-test on chore PRs, so the gate is the required check
   jflowers/gh-hud:
     kinds: [go-cli, mac-app, cask, android-apk]

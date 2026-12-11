@@ -179,6 +179,7 @@ repos:
     workflow: tag-release.yml + mac-app-release.yml@v0.13.0 # jflowers/gh-hud#193, #209, #224, #247; released v0.3.20
     deps: deps-automerge.yml # jflowers/gh-hud#202
     mise: go:github.com/jflowers/gh-hud/cmd/gh-hud
+    checks: ["CI OK"] # ci.yml's always-run aggregate gate (jflowers/gh-hud#319); scope skips lint, test and vuln on chore PRs, so the gate is the required check
   jflowers/gh-slack-notify:
     kinds: [go-cli]
     workflow: none # released by tag only; built from source by mise

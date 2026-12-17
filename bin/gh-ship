@@ -70,6 +70,36 @@ cmd_status() {
   done
 }
 
+# failed_checks prints the names of the check runs on a commit that failed,
+# timed out or were cancelled, leaving out a macOS Actions job that GitHub
+# cancelled without ever giving it a runner (no runner, no steps: "The job
+# was not acquired by Runner of type hosted", when hosted macOS capacity
+# runs short). Nothing ran there, so nothing failed; it's noted on stderr.
+# A check run's id is its Actions job's id.
+failed_checks() {
+  local repo=$1 sha=$2 id name conclusion job
+  while IFS='|' read -r id name conclusion; do
+    [ -n "$id" ] || continue
+    if [ "$conclusion" = cancelled ] &&
+      job=$(gh api "repos/$repo/actions/jobs/$id" \
+        -q '[(.runner_name // ""), (.steps | length | tostring), ((.labels // []) | join(","))] | join("|")' 2>/dev/null) &&
+      unacquired_macos "$job"; then
+      echo "gh ship: $name never got a hosted macOS runner (cancelled unstarted); not counted as failed" >&2
+      continue
+    fi
+    echo "$name"
+  done < <(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" --paginate \
+    -q '.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | [(.id | tostring), .name, .conclusion] | join("|")')
+}
+
+# unacquired_macos: a job ("runner|steps|labels") that asked for macOS and
+# never got a runner.
+unacquired_macos() {
+  local runner steps labels
+  IFS='|' read -r runner steps labels <<<"$1"
+  [ -z "$runner" ] && [ "$steps" = 0 ] && [[ ",$labels," == *",macos"* ]]
+}
+
 cmd_release() {
   local repo="" tag="" yes=0 watch=0
   while (($#)); do
@@ -97,8 +127,7 @@ cmd_release() {
   else
     ahead="all"
   fi
-  failed=$(gh api "repos/$repo/commits/$head/check-runs?per_page=100" --paginate \
-    -q '.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name')
+  failed=$(failed_checks "$repo" "$head")
   [ -z "$failed" ] || die "check runs failed on $branch ($head): $(paste -sd, - <<<"$failed")"
   local wf
   wf=$(release_workflow "$repo")

@@ -17,7 +17,8 @@ repos:
     workflow: go-release.yml@v0.10.0
 EOF
 
-# Fake gh: answers from $t/fix (tags, failed, ahead, workflows/*.yml) and
+# Fake gh: answers from $t/fix (tags, failed "id|name|conclusion" lines,
+# jobs/<id> "runner|steps|labels", ahead, workflows/*.yml) and
 # logs workflow runs to $t/fix/dispatched. It prints what the real call's -q
 # would.
 mkdir -p "$t/bin"
@@ -33,6 +34,7 @@ case "$1 $2" in
   "api repos/acme/tool/commits/main") echo 0123456789abcdef ;;
   "api repos/acme/tool/compare/"*) cat "$fix/ahead" ;;
   "api repos/acme/tool/commits/0123456789abcdef/check-runs?per_page=100") cat "$fix/failed" ;;
+  "api repos/acme/tool/actions/jobs/"*) cat "$fix/jobs/${2##*/}" 2>/dev/null || exit 1 ;;
   "workflow run")
     echo "$*" >> "$fix/dispatched"
     # Newer gh prints the run; GH_PRINTS_RUN stands in for it.
@@ -54,7 +56,7 @@ jobs:
 
 # fixture: defaults, then the caller's overrides
 fixture() {
-  rm -rf "$t/fix" && mkdir -p "$t/fix/workflows"
+  rm -rf "$t/fix" && mkdir -p "$t/fix/workflows" "$t/fix/jobs"
   printf 'v1.2.0\nv1.1.0\nnot-semver\n' > "$t/fix/tags"
   echo 3 > "$t/fix/ahead"
   : > "$t/fix/failed"
@@ -83,8 +85,23 @@ fixture; refused "an existing tag is refused" "already has v1.1.0" acme/tool v1.
 fixture; refused "an older tag is refused" "v1.1.5 isn't newer than v1.2.0" acme/tool v1.1.5 --yes
 fixture; echo 0 > "$t/fix/ahead"
 refused "no commits since the latest tag is refused" "no commits since v1.2.0" acme/tool v1.3.0 --yes
-fixture; printf 'lint\ntest\n' > "$t/fix/failed"
+fixture; printf '1|lint|failure\n2|test|timed_out\n' > "$t/fix/failed"
 refused "failed checks on HEAD are refused" "check runs failed on main (0123456789abcdef): lint,test" acme/tool v1.3.0 --yes
+
+# A macOS job GitHub cancelled before any runner took it isn't a failure.
+fixture; echo '3|Test (macos-latest)|cancelled' > "$t/fix/failed"; echo '|0|macos-latest' > "$t/fix/jobs/3"
+if release acme/tool v1.3.0 --yes && grep -q 'tag=v1.3.0' "$t/fix/dispatched" &&
+  grep -qF 'Test (macos-latest) never got a hosted macOS runner' "$t/out"; then
+  ok "an unacquired macOS job doesn't stop the release"
+else fail "an unacquired macOS job doesn't stop the release"; fi
+fixture; printf '3|Test (macos-latest)|cancelled\n4|lint|failure\n' > "$t/fix/failed"; echo '|0|macos-latest' > "$t/fix/jobs/3"
+refused "an unacquired macOS job beside a failure is still refused" "check runs failed on main (0123456789abcdef): lint" acme/tool v1.3.0 --yes
+fixture; echo '3|Test (macos-latest)|cancelled' > "$t/fix/failed"; echo 'GitHub Actions 7|4|macos-latest' > "$t/fix/jobs/3"
+refused "a macOS job cancelled while running is refused" "check runs failed on main (0123456789abcdef): Test (macos-latest)" acme/tool v1.3.0 --yes
+fixture; echo '3|Test (ubuntu-latest)|cancelled' > "$t/fix/failed"; echo '|0|ubuntu-latest' > "$t/fix/jobs/3"
+refused "an unacquired Linux job is refused" "check runs failed on main (0123456789abcdef): Test (ubuntu-latest)" acme/tool v1.3.0 --yes
+fixture; echo '3|deploy|cancelled' > "$t/fix/failed"
+refused "a cancelled check with no job to read is refused" "check runs failed on main (0123456789abcdef): deploy" acme/tool v1.3.0 --yes
 fixture; sed -i.bak 's/tag:/version:/' "$t/fix/workflows/release.yml"
 refused "no workflow with a tag input is refused" "no workflow that calls ship with a tag input" acme/tool v1.3.0 --yes
 

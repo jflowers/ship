@@ -241,8 +241,7 @@ repos:
     deps: deps-automerge.yml # jflowers/opencode-debug-harness#16
   jflowers/opencode-review-harness:
     kinds: [npm]
-    workflow: own
-    migrating: https://github.com/jflowers/opencode-review-harness/pull/1 # npm-release.yml@v0.13.0
+    workflow: npm-release.yml@v0.13.0 # jflowers/opencode-review-harness#1
     notes: >-
       public for provenance; spec only until Phase 1, so not on npm
       yet: bootstrap 0.1.0 with scripts/npm-bootstrap.sh (trusted

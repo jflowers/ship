@@ -13,7 +13,8 @@
 #
 # `release` checks before it dispatches what the workflow's preflight will:
 # the tag is semver, new, and newer than the latest tag; there are commits
-# since that tag; and no check run on the default branch's HEAD failed.
+# since that tag; and every check run on the default branch's HEAD has
+# finished and none failed (a HEAD with no check runs is refused).
 # It runs the workflow that calls a ship workflow and takes a `tag` input.
 set -euo pipefail
 
@@ -21,7 +22,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 repos_yaml=${REPOS_YAML:-$here/../repos.yaml}
 
 die() { echo "gh ship: $*" >&2; exit 1; }
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
 # Repos on a ship workflow (not own/none), or the ones named.
 ship_repos() {
@@ -70,26 +71,52 @@ cmd_status() {
   done
 }
 
-# failed_checks prints the names of the check runs on a commit that failed,
-# timed out or were cancelled, leaving out a macOS Actions job that GitHub
+# ci_problems prints what stops a release in a commit's check runs, one
+# "failed|<name>" or "running|<name>" line each, or "none|" when the commit
+# has no check runs at all: CI that hasn't finished, or never ran, isn't
+# green, and a release can't be undone. A run failed when it failed, timed
+# out or was cancelled, leaving out a macOS Actions job that GitHub
 # cancelled without ever giving it a runner (no runner, no steps: "The job
 # was not acquired by Runner of type hosted", when hosted macOS capacity
 # runs short). Nothing ran there, so nothing failed; it's noted on stderr.
 # A check run's id is its Actions job's id.
-failed_checks() {
-  local repo=$1 sha=$2 id name conclusion job
-  while IFS='|' read -r id name conclusion; do
+ci_problems() {
+  local repo=$1 sha=$2 id name status conclusion job runs=0
+  while IFS='|' read -r id name status conclusion; do
     [ -n "$id" ] || continue
-    if [ "$conclusion" = cancelled ] &&
-      job=$(gh api "repos/$repo/actions/jobs/$id" \
-        -q '[(.runner_name // ""), (.steps | length | tostring), ((.labels // []) | join(","))] | join("|")' 2>/dev/null) &&
-      unacquired_macos "$job"; then
-      echo "gh ship: $name never got a hosted macOS runner (cancelled unstarted); not counted as failed" >&2
+    runs=$((runs + 1))
+    if [ "$status" != completed ] || [ -z "$conclusion" ]; then
+      echo "running|$name"
       continue
     fi
-    echo "$name"
+    case $conclusion in
+      failure | timed_out) echo "failed|$name" ;;
+      cancelled)
+        if job=$(gh api "repos/$repo/actions/jobs/$id" \
+          -q '[(.runner_name // ""), (.steps | length | tostring), ((.labels // []) | join(","))] | join("|")' 2>/dev/null) &&
+          unacquired_macos "$job"; then
+          echo "gh ship: $name never got a hosted macOS runner (cancelled unstarted); not counted as failed" >&2
+        else
+          echo "failed|$name"
+        fi
+        ;;
+    esac
   done < <(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" --paginate \
-    -q '.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | [(.id | tostring), .name, .conclusion] | join("|")')
+    -q '.check_runs[] | [(.id | tostring), .name, .status, (.conclusion // "")] | join("|")')
+  ((runs)) || echo "none|"
+}
+
+# ci_refusal <branch> <sha> <ci_problems output>: dies naming what failed
+# and what's still running, or that nothing ran.
+ci_refusal() {
+  local branch=$1 sha=$2 ci=$3 failed running why=""
+  [ -n "$ci" ] || return 0
+  if [ "$ci" = "none|" ]; then die "no check runs on $branch ($sha); wait for CI to run"; fi
+  failed=$(sed -n 's/^failed|//p' <<<"$ci" | paste -sd, -)
+  running=$(sed -n 's/^running|//p' <<<"$ci" | paste -sd, -)
+  [ -z "$failed" ] || why="check runs failed on $branch ($sha): $failed"
+  [ -z "$running" ] || why="${why:+$why; }check runs still running on $branch ($sha): $running"
+  die "$why"
 }
 
 # unacquired_macos: a job ("runner|steps|labels") that asked for macOS and
@@ -116,7 +143,7 @@ cmd_release() {
 
   [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "$tag isn't a semver tag (vX.Y.Z[-pre])"
   if gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1; then die "$repo already has $tag"; fi
-  local latest branch ahead head failed
+  local latest branch ahead head ci
   latest=$(latest_tag "$repo")
   if [ -n "$latest" ] && ! newer "$tag" "$latest"; then die "$tag isn't newer than $latest"; fi
   branch=$(gh api "repos/$repo" -q .default_branch)
@@ -127,8 +154,8 @@ cmd_release() {
   else
     ahead="all"
   fi
-  failed=$(failed_checks "$repo" "$head")
-  [ -z "$failed" ] || die "check runs failed on $branch ($head): $(paste -sd, - <<<"$failed")"
+  ci=$(ci_problems "$repo" "$head")
+  ci_refusal "$branch" "$head" "$ci"
   local wf
   wf=$(release_workflow "$repo")
   [ -n "$wf" ] || die "$repo has no workflow that calls ship with a tag input"

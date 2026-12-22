@@ -653,13 +653,14 @@ gh alias set ship '!'"$PWD"'/bin/gh-ship "$@"'
   release run.
 - `gh ship release <owner/repo> <tag> [--yes] [--watch]`: checks what the
   release's preflight will (the tag is semver, new and newer than the
-  latest; there are commits since it; no check run failed on the default
-  branch's HEAD), asks, then runs the repo's release workflow (the one that
+  latest; there are commits since it; every check run on the default
+  branch's HEAD has finished and none failed), asks, then runs the repo's release workflow (the one that
   calls ship with a `tag` input) and prints the run. A macOS Actions job
   that GitHub cancelled before any runner took it (no runner, no steps,
   when hosted macOS capacity runs short) isn't counted as failed; it's
   noted instead. One that ran and failed, or was cancelled while running,
-  still is.
+  still is. A check still queued or running refuses the release, and so
+  does a HEAD with no check runs: CI that hasn't spoken isn't green.
 - `gh ship secrets [args]`: `scripts/secrets-sync.sh`.
 
 ## Develop

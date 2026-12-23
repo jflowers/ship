@@ -120,24 +120,52 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read # the package.json check
+      contents: read # the package.json check; compare the commit with the default branch
     outputs:
       stage: ${{ steps.s.outputs.stage }}
     steps:
+      # A release runs on the default branch, or on the ship/release/<tag>
+      # branch `gh ship release` pushes at an older commit of it: the newest
+      # one whose CI passed, when the default branch moves faster than CI.
+      # Only a commit already on the default branch is released. The same
+      # step is in tag-release.yml, npm-release.yml and cue-release.yml;
+      # tested by scripts/test-release-branch.sh (via yq). Keep the id.
+      - name: Check the branch
+        id: branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          case "$REF" in
+            "refs/heads/$DEFAULT_BRANCH") ;;
+            refs/heads/ship/release/*)
+              if ! status=$(gh api "repos/$GH_REPO/compare/$DEFAULT_BRANCH...$SHA" -q .status); then
+                echo "::error::couldn't compare $SHA with $DEFAULT_BRANCH"
+                exit 1
+              fi
+              case "$status" in
+                behind | identical)
+                  echo "::notice::Releasing $SHA, a commit on $DEFAULT_BRANCH, from ${REF#refs/heads/}" ;;
+                *)
+                  echo "::error::$SHA isn't on $DEFAULT_BRANCH (it's $status); release only commits on $DEFAULT_BRANCH"
+                  exit 1 ;;
+              esac ;;
+            *)
+              echo "::error::Run the release from $DEFAULT_BRANCH or a ship/release/ branch (this run is on $REF)"
+              exit 1 ;;
+          esac
       - id: s
         env:
-          REF: ${{ github.ref }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           OWNER_TYPE: ${{ github.event.repository.owner.type }}
           VERSION_FROM: ${{ inputs.version_from }}
           NPM_VERSION: ${{ inputs.npm_version }}
           STAGE: ${{ inputs.stage }}
         run: |
           set -euo pipefail
-          if [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
-            echo "::error::Run the release from $DEFAULT_BRANCH (this run is on $REF)"
-            exit 1
-          fi
           case "$VERSION_FROM" in
             package | tag) ;;
             *) echo "::error::version_from is '$VERSION_FROM'; use package or tag"; exit 1 ;;

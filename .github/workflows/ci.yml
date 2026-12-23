@@ -34,6 +34,7 @@ jobs:
       - run: scripts/test-pr-scope.sh
       - run: scripts/test-sync-check.sh
       - run: scripts/test-gh-ship.sh
+      - run: scripts/test-release-branch.sh
 
   audit:
     name: Cask audit (macOS)

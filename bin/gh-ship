@@ -3,9 +3,10 @@
 #
 #   gh ship status [owner/repo ...]       latest release, commits since it,
 #                                         ship pin, last release run
-#   gh ship release <owner/repo> <tag> [--yes] [--watch]
-#                                         check the tag, confirm, then run
-#                                         the repo's release workflow
+#   gh ship release <owner/repo> <tag> [--sha <commit>] [--yes] [--watch]
+#                                         check the tag, pick the commit,
+#                                         confirm, then run the repo's
+#                                         release workflow
 #   gh ship sync                          scripts/sync-check.sh
 #   gh ship secrets [args]                scripts/secrets-sync.sh
 #
@@ -13,16 +14,20 @@
 #
 # `release` checks before it dispatches what the workflow's preflight will:
 # the tag is semver, new, and newer than the latest tag; there are commits
-# since that tag; and every check run on the default branch's HEAD has
-# finished and none failed (a HEAD with no check runs is refused).
-# It runs the workflow that calls a ship workflow and takes a `tag` input.
+# since that tag; and CI passed on the commit. The commit is the newest on
+# the default branch whose CI passed (or --sha's), so a branch that moves
+# faster than CI still releases. CI passed means the caller's ci_checks all
+# succeeded, or, without ci_checks, every check run finished and none
+# failed. An older commit than HEAD is dispatched from a ship/release/<tag>
+# branch, deleted once the run starts. It runs the workflow that calls a
+# ship workflow and takes a `tag` input.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 repos_yaml=${REPOS_YAML:-$here/../repos.yaml}
 
 die() { echo "gh ship: $*" >&2; exit 1; }
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; }
 
 # Repos on a ship workflow (not own/none), or the ones named.
 ship_repos() {
@@ -71,52 +76,34 @@ cmd_status() {
   done
 }
 
-# ci_problems prints what stops a release in a commit's check runs, one
-# "failed|<name>" or "running|<name>" line each, or "none|" when the commit
-# has no check runs at all: CI that hasn't finished, or never ran, isn't
-# green, and a release can't be undone. A run failed when it failed, timed
-# out or was cancelled, leaving out a macOS Actions job that GitHub
-# cancelled without ever giving it a runner (no runner, no steps: "The job
-# was not acquired by Runner of type hosted", when hosted macOS capacity
-# runs short). Nothing ran there, so nothing failed; it's noted on stderr.
-# A check run's id is its Actions job's id.
-ci_problems() {
-  local repo=$1 sha=$2 id name status conclusion job runs=0
-  while IFS='|' read -r id name status conclusion; do
-    [ -n "$id" ] || continue
-    runs=$((runs + 1))
-    if [ "$status" != completed ] || [ -z "$conclusion" ]; then
-      echo "running|$name"
-      continue
-    fi
-    case $conclusion in
-      failure | timed_out) echo "failed|$name" ;;
-      cancelled)
-        if job=$(gh api "repos/$repo/actions/jobs/$id" \
-          -q '[(.runner_name // ""), (.steps | length | tostring), ((.labels // []) | join(","))] | join("|")' 2>/dev/null) &&
-          unacquired_macos "$job"; then
-          echo "gh ship: $name never got a hosted macOS runner (cancelled unstarted); not counted as failed" >&2
-        else
-          echo "failed|$name"
-        fi
-        ;;
-    esac
-  done < <(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" --paginate \
-    -q '.check_runs[] | [(.id | tostring), .name, .status, (.conclusion // "")] | join("|")')
-  ((runs)) || echo "none|"
+# commit_info <repo> <ref>: "<sha> <first parent's sha>"
+commit_info() { gh api "repos/$1/commits/$2" -q '[.sha, (.parents[0].sha // "")] | join(" ")'; }
+
+# check_runs <repo> <sha>: the commit's check runs, "id|name|status|conclusion"
+check_runs() {
+  gh api "repos/$1/commits/$2/check-runs?per_page=100" --paginate \
+    -q '.check_runs[] | [(.id | tostring), .name, .status, (.conclusion // "")] | join("|")'
 }
 
-# ci_refusal <branch> <sha> <ci_problems output>: dies naming what failed
-# and what's still running, or that nothing ran.
-ci_refusal() {
-  local branch=$1 sha=$2 ci=$3 failed running why=""
-  [ -n "$ci" ] || return 0
-  if [ "$ci" = "none|" ]; then die "no check runs on $branch ($sha); wait for CI to run"; fi
-  failed=$(sed -n 's/^failed|//p' <<<"$ci" | paste -sd, -)
-  running=$(sed -n 's/^running|//p' <<<"$ci" | paste -sd, -)
-  [ -z "$failed" ] || why="check runs failed on $branch ($sha): $failed"
-  [ -z "$running" ] || why="${why:+$why; }check runs still running on $branch ($sha): $running"
-  die "$why"
+# failed_checks <repo> < check runs: the names of the check runs that
+# failed, timed out or were cancelled, leaving out a macOS Actions job that
+# GitHub cancelled without ever giving it a runner (no runner, no steps:
+# "The job was not acquired by Runner of type hosted", when hosted macOS
+# capacity runs short). Nothing ran there, so nothing failed; it's noted on
+# stderr. A check run's id is its Actions job's id.
+failed_checks() {
+  local repo=$1 id name conclusion job
+  while IFS='|' read -r id name _ conclusion; do
+    case "$conclusion" in failure | timed_out | cancelled) ;; *) continue ;; esac
+    if [ "$conclusion" = cancelled ] &&
+      job=$(gh api "repos/$repo/actions/jobs/$id" \
+        -q '[(.runner_name // ""), (.steps | length | tostring), ((.labels // []) | join(","))] | join("|")' 2>/dev/null) &&
+      unacquired_macos "$job"; then
+      echo "gh ship: $name never got a hosted macOS runner (cancelled unstarted); not counted as failed" >&2
+      continue
+    fi
+    echo "$name"
+  done
 }
 
 # unacquired_macos: a job ("runner|steps|labels") that asked for macOS and
@@ -127,51 +114,136 @@ unacquired_macos() {
   [ -z "$runner" ] && [ "$steps" = 0 ] && [[ ",$labels," == *",macos"* ]]
 }
 
+# not_releasable <repo> <sha> <ci_checks>: why the release workflow's
+# preflight would refuse the commit's CI, or nothing if it wouldn't. With
+# ci_checks (the caller's JSON array), what preflight checks: each named
+# check run concluded success; other check runs don't count. Without, every
+# check run finished and none failed.
+not_releasable() {
+  local repo=$1 sha=$2 checks=$3 name conclusion failed pending bad=()
+  check_runs "$repo" "$sha" > "$tmp/runs"
+  if [ -n "$checks" ]; then
+    while IFS= read -r name; do
+      conclusion=$(awk -F'|' -v n="$name" '$2 == n { print ($4 == "" ? $3 : $4); exit }' "$tmp/runs")
+      [ "$conclusion" = success ] || bad+=("$name ${conclusion:-not run}")
+    done < <(yq -p json '.[]' <<<"$checks")
+    if ((${#bad[@]})); then local IFS=,; echo "${bad[*]}"; fi
+    return
+  fi
+  failed=$(failed_checks "$repo" < "$tmp/runs")
+  if [ -n "$failed" ]; then echo "check runs failed: $(paste -sd, - <<<"$failed")"; return; fi
+  pending=$(awk -F'|' '$3 != "completed" || $4 == "" { print $2 }' "$tmp/runs")
+  if [ -n "$pending" ]; then echo "check runs not finished: $(paste -sd, - <<<"$pending")"; return; fi
+  [ -s "$tmp/runs" ] || echo "no check runs"
+}
+
+# Ship workflows whose settings job takes a ship/release/<tag> branch, and
+# the release that started taking it. go-release.yml takes any branch.
+release_branch_since=v0.14.0
+
+# old_pin <workflow file>: the ship version a caller pins tag-release.yml,
+# npm-release.yml or cue-release.yml to, if it's older than
+# release_branch_since
+old_pin() {
+  local v
+  v=$(grep -oE 'jflowers/ship/\.github/workflows/(tag|npm|cue)-release\.yml@[^[:space:]]+([[:space:]]+#[[:space:]]*v[0-9][0-9.]*)?' "$1" |
+    grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | head -1 || true)
+  if [ -n "$v" ] && [ "$v" != "$release_branch_since" ] && ! newer "$v" "$release_branch_since"; then echo "$v"; fi
+}
+
 cmd_release() {
-  local repo="" tag="" yes=0 watch=0
+  local repo="" tag="" want="" yes=0 watch=0 depth=${GH_SHIP_DEPTH:-30}
   while (($#)); do
     case $1 in
       --yes | -y) yes=1 ;;
       --watch) watch=1 ;;
+      --sha) (($# > 1)) || die "--sha needs a commit"; want=$2; shift ;;
       -*) die "unknown flag $1" ;;
       *) if [ -z "$repo" ]; then repo=$1; elif [ -z "$tag" ]; then tag=$1; else die "too many arguments"; fi ;;
     esac
     shift
   done
-  [ -n "$repo" ] && [ -n "$tag" ] || die "usage: gh ship release <owner/repo> <tag> [--yes] [--watch]"
+  [ -n "$repo" ] && [ -n "$tag" ] || die "usage: gh ship release <owner/repo> <tag> [--sha <commit>] [--yes] [--watch]"
   yq -e ".repos[\"$repo\"]" "$repos_yaml" >/dev/null 2>&1 || die "$repo isn't in repos.yaml"
 
   [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "$tag isn't a semver tag (vX.Y.Z[-pre])"
   if gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1; then die "$repo already has $tag"; fi
-  local latest branch ahead head ci
+  local latest latest_sha="" branch head parent ahead
   latest=$(latest_tag "$repo")
   if [ -n "$latest" ] && ! newer "$tag" "$latest"; then die "$tag isn't newer than $latest"; fi
   branch=$(gh api "repos/$repo" -q .default_branch)
-  head=$(gh api "repos/$repo/commits/$branch" -q .sha)
+  read -r head parent <<<"$(commit_info "$repo" "$branch")"
+  [ -n "$head" ] || die "couldn't read $branch in $repo"
   if [ -n "$latest" ]; then
     ahead=$(gh api "repos/$repo/compare/$latest...$head" -q .ahead_by)
     [ "$ahead" -gt 0 ] || die "no commits since $latest"
-  else
-    ahead="all"
+    latest_sha=$(commit_info "$repo" "$latest" | cut -d' ' -f1)
   fi
-  ci=$(ci_problems "$repo" "$head")
-  ci_refusal "$branch" "$head" "$ci"
-  local wf
+  local wf checks
   wf=$(release_workflow "$repo")
   [ -n "$wf" ] || die "$repo has no workflow that calls ship with a tag input"
+  checks=$(yq '[.jobs[].with.ci_checks // ""] | map(select(. != "")) | .[0] // ""' "$tmp/wf")
 
-  echo "$repo: $tag (latest ${latest:-none}, $ahead commits since), $wf on $branch @ ${head:0:7}"
+  # The commit to release: --sha's, or the newest on the branch since the
+  # latest tag whose CI preflight would take.
+  local sha why behind=0
+  if [ -n "$want" ]; then
+    read -r sha parent <<<"$(commit_info "$repo" "$want")"
+    [ -n "$sha" ] || die "no commit $want in $repo"
+    case "$(gh api "repos/$repo/compare/$branch...$sha" -q .status)" in
+      behind | identical) ;;
+      *) die "$want isn't on $branch" ;;
+    esac
+    why=$(not_releasable "$repo" "$sha" "$checks")
+    [ -z "$why" ] || die "CI on $want (${sha:0:7}) won't pass preflight: $why"
+    [ "$sha" = "$head" ] || behind=$(gh api "repos/$repo/compare/$sha...$head" -q .ahead_by)
+  else
+    sha=$head
+    while :; do
+      why=$(not_releasable "$repo" "$sha" "$checks")
+      [ -n "$why" ] || break
+      echo "gh ship: ${sha:0:7}: $why" >&2
+      behind=$((behind + 1))
+      ((behind < depth)) || die "none of the newest $depth commits on $branch passed CI; pick one with --sha"
+      [ -n "$parent" ] && [ "$parent" != "$latest_sha" ] || die "no commit on $branch since ${latest:-the first} passed CI"
+      read -r sha parent <<<"$(commit_info "$repo" "$parent")"
+      [ -n "$sha" ] || die "couldn't read $branch's history in $repo"
+    done
+  fi
+  local ref=$branch release_branch="" pin
+  if [ "$sha" != "$head" ]; then
+    [ -z "$latest" ] || ahead=$(gh api "repos/$repo/compare/$latest...$sha" -q .ahead_by)
+    [ -z "$latest" ] || [ "$ahead" -gt 0 ] || die "${sha:0:7} has no commits since $latest"
+    pin=$(old_pin "$tmp/wf")
+    [ -z "$pin" ] || die "$wf pins ship $pin, which releases only $branch's HEAD (${head:0:7}); ship $release_branch_since and later release an older commit"
+    ref=ship/release/$tag
+  fi
+
+  if [ "$ref" = "$branch" ]; then
+    echo "$repo: $tag (latest ${latest:-none}, ${ahead:-all} commits since), $wf on $branch @ ${sha:0:7}"
+  else
+    echo "$repo: $tag (latest ${latest:-none}, ${ahead:-all} commits since), $wf on $ref @ ${sha:0:7}, $behind behind $branch"
+  fi
   if ((!yes)); then
     [ -t 0 ] || die "not a terminal: pass --yes to release"
     read -r -p "Release? [y/N] " answer
     [[ "$answer" =~ ^[Yy] ]] || die "not released"
+  fi
+  # A branch at the commit to dispatch on: workflow_dispatch takes a branch,
+  # not a commit. The run pins the commit when it starts, so the branch is
+  # deleted once the run shows up (or on the way out).
+  if [ "$ref" != "$branch" ]; then
+    gh api -X POST "repos/$repo/git/refs" -f ref="refs/heads/$ref" -f sha="$sha" >/dev/null 2>&1 ||
+      gh api -X PATCH "repos/$repo/git/refs/heads/$ref" -f sha="$sha" -F force=true >/dev/null ||
+      die "couldn't push $ref at ${sha:0:7}"
+    release_branch=$ref cleanup_repo=$repo
   fi
   local since
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   # Newer gh prints the run's URL; older gh prints nothing, so look for
   # the run.
   local out id="" _
-  out=$(gh workflow run "$wf" -R "$repo" --ref "$branch" -f tag="$tag")
+  out=$(gh workflow run "$wf" -R "$repo" --ref "$ref" -f tag="$tag")
   id=$(grep -oE "/actions/runs/[0-9]+" <<<"$out" | head -1 | sed 's|.*/||' || true)
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     [ -n "$id" ] && break
@@ -181,12 +253,22 @@ cmd_release() {
     sleep "${GH_SHIP_POLL:-3}"
   done
   [ -n "$id" ] || die "dispatched, but no run showed up; see gh run list -R $repo -w $wf"
+  delete_release_branch
   echo "https://github.com/$repo/actions/runs/$id"
   if ((watch)); then gh run watch "$id" -R "$repo" --exit-status; fi
 }
 
+# delete_release_branch: the ship/release/<tag> branch cmd_release pushed, if any
+release_branch="" cleanup_repo=""
+delete_release_branch() {
+  [ -n "$release_branch" ] || return 0
+  gh api -X DELETE "repos/$cleanup_repo/git/refs/heads/$release_branch" >/dev/null 2>&1 ||
+    echo "gh ship: couldn't delete $release_branch in $cleanup_repo; delete it by hand" >&2
+  release_branch=""
+}
+
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'delete_release_branch; rm -rf "$tmp"' EXIT
 
 case "${1:-}" in
   status) shift; cmd_status "$@" ;;

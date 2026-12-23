@@ -2,8 +2,10 @@
 # Checks each repo in repos.yaml against its own workflows: that it calls
 # the ship workflows repos.yaml lists, which ship tag its pin is, and that
 # it passes what its entry implies (the tap, the signing secrets, the
-# post-release checks), and that it passes each secret under its own name. Prints a Markdown report; exits 1 if any repo has a
-# problem. Reads only.
+# post-release checks), and that it passes each secret under its own name.
+# Also checks the `release:` blocks (the defaults and each repo's), which
+# gh-hud reads to tell when a release is due. Prints a Markdown report;
+# exits 1 if any repo has a problem. Reads only.
 #
 #   scripts/sync-check.sh                 fetch each repo's workflows with gh
 #   scripts/sync-check.sh --dir <dir>     read <dir>/<owner>/<repo>/*.yml
@@ -41,18 +43,62 @@ workflows() {
   echo "$d"
 }
 
+# release_issues <yq path>: what's wrong with a `release:` block there,
+# one line each. It's absent, `off` (or false), or a map of max_ahead and
+# min_changes (whole numbers from 1) and max_age (Nw, Nd or Nh), as gh-hud
+# reads it; gh-hud can't read repos.yaml at all past a bad one.
+release_issues() {
+  local p=$1 k v
+  case $(yq "$p | tag" "$repos_yaml") in
+    '!!null') return 0 ;;
+    '!!str' | '!!bool')
+      v=$(yq "$p" "$repos_yaml")
+      [ "$v" = off ] || [ "$v" = false ] || echo "\`release\` is '$v', not off or a map"
+      return 0 ;;
+    '!!map') ;;
+    *) echo "\`release\` isn't off or a map"; return 0 ;;
+  esac
+  while IFS=$'\t' read -r k v; do
+    case $k in
+      max_ahead | min_changes)
+        [[ "$v" =~ ^[1-9][0-9]*$ ]] || echo "\`release.$k\` is '$v', not a whole number from 1" ;;
+      max_age)
+        [[ "$v" =~ ^[1-9][0-9]*[wdh]$ ]] || echo "\`release.max_age\` is '$v', not Nw, Nd or Nh" ;;
+      *) echo "\`release\` has an unknown key \`$k\` (max_ahead, max_age, min_changes)" ;;
+    esac
+  done < <(yq -r "$p | to_entries[] | .key + \"\t\" + (.value | tostring)" "$repos_yaml")
+}
+
 problems=0
 echo "# Ship sync check"
 echo
 echo "Latest ship tag: \`$latest\`"
 echo
 
+defaults=$(release_issues .release)
+if [ -n "$defaults" ]; then
+  problems=$((problems + 1))
+  echo "- ❌ **release defaults**"
+  while IFS= read -r i; do echo "  - $i"; done <<<"$defaults"
+fi
+
 for repo in $(yq '.repos | keys | .[]' "$repos_yaml"); do
   e=".repos[\"$repo\"]"
+  rel=$(release_issues "$e.release")
   wf=$(yq "$e.workflow // \"\"" "$repos_yaml")
-  case "$wf" in "" | own* | none*) continue ;; esac
+  case "$wf" in
+    "" | own* | none*)
+      # Not on ship, but gh-hud still reads its release block.
+      if [ -n "$rel" ]; then
+        problems=$((problems + 1))
+        echo "- ❌ **$repo** (not on ship)"
+        while IFS= read -r i; do echo "  - $i"; done <<<"$rel"
+      fi
+      continue ;;
+  esac
 
   issues=() warns=()
+  while IFS= read -r i; do issues+=("$i"); done < <(grep . <<<"$rel" || true)
   d=$(workflows "$repo")
   # The ship workflows repos.yaml names, and the version it records.
   want=$(grep -oE '[a-z-]+-release\.yml|[a-z-]+-image\.yml' <<<"$wf" | sort -u)

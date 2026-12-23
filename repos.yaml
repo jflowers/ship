@@ -18,6 +18,8 @@
 # mise:     its pin in chezmoi's dot_config/mise/config.toml, if any.
 # secrets:  the secret sets (below) its release needs; a repo with a `tap`
 #           also gets that tap's token as HOMEBREW_TAP_TOKEN.
+# release:  when its release is due, over the `release:` defaults below;
+#           `off` never proposes one.
 
 taps:
   jflowers: jflowers/homebrew-tools
@@ -67,6 +69,19 @@ settings:
     allow_auto_merge: true
     allow_rebase_merge: true
     delete_branch_on_merge: true
+
+# When a release is due, as gh-hud reads it to propose one (#71): a repo
+# with at least min_changes user-facing commits (feat, fix, perf or a
+# breaking change; chores alone never count) is due once it has more than
+# max_ahead unreleased commits, or its oldest unreleased commit is older
+# than max_age (Nw, Nd or Nh). A repo's own `release:` overrides any of
+# these keys, or is `off`: never proposed, though a release can still be
+# cut by hand. Due only proposes: every release stays a person's call.
+# scripts/sync-check.sh rejects other keys and bad values.
+release:
+  max_ahead: 20
+  max_age: 14d
+  min_changes: 1
 
 repos:
   # --- unbound-force ---

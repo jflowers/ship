@@ -630,13 +630,41 @@ unbound-force repos get all six from org secrets.
 Since callers hand these secrets to code in this repo, pin `uses:` to a
 SHA, never `@main`, and keep `main` protected.
 
+## Release rules
+
+`repos.yaml`'s `release:` says when a repo's release is due, for gh-hud,
+which reads it to propose a release (or a wrap-up first) and shows it in
+its Releases view. A repo is due once it has at least `min_changes`
+user-facing commits (`feat`, `fix`, `perf` or a breaking change; chores
+alone never count) and either more than `max_ahead` unreleased commits or
+an oldest unreleased commit older than `max_age`:
+
+```yaml
+release:              # the defaults
+  max_ahead: 20
+  max_age: 14d        # Nw, Nd or Nh
+  min_changes: 1
+repos:
+  owner/repo:
+    release: { max_age: 7d }   # overrides only the keys it names
+  owner/other:
+    release: off               # never proposed
+```
+
+`off` (or `false`) only stops the proposals: a release can still be cut by
+hand, from gh-hud or with `gh ship release`. Nothing here cuts one: every
+release stays a person's call. `scripts/sync-check.sh` fails on a key it
+doesn't know, a `max_age` that isn't `Nw`, `Nd` or `Nh`, or a count below
+1, because gh-hud can't read `repos.yaml` at all past a bad block.
+
 ## Sync check
 
 `scripts/sync-check.sh` checks every repo in `repos.yaml` against its own
 workflows, read with `gh`: that it calls the ship workflows its entry lists,
 pinned to a ship tag; that a `go-release.yml` caller passes its `tap`, its
 `HOMEBREW_TAP_TOKEN` and the `go_install` package mise installs; and that its
-secret sets are used. It fails on any of those. An older pin, a pin
+secret sets are used. It fails on any of those, and on a bad `release:` block
+(the defaults or any repo's, on ship or not). An older pin, a pin
 `repos.yaml` doesn't record (Dependabot's ship group moves pins on its own),
 and a missing `go_install` or `tap_install_check` are warnings.
 `sync-check.yml` runs it every Monday and on dispatch, with the report in the

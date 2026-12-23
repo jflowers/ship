@@ -58,7 +58,7 @@ expect_settings() { # <want: pass|fail> <name> <ref> <version_from> <npm> <stage
 }
 
 expect_settings pass "main, package, npm 11.21.2" refs/heads/main package 11.21.2 false User
-expect_settings fail "not the default branch" refs/heads/feature package 11.21.2 false User
+# The branch check is its own step now: scripts/test-release-branch.sh.
 expect_settings fail "unknown version_from" refs/heads/main both 11.21.2 false User
 expect_settings fail "npm too old for trusted publishing" refs/heads/main package 11.4.0 false User
 expect_settings fail "npm too old to stage" refs/heads/main tag 11.14.9 true User

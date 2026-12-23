@@ -1,17 +1,15 @@
 #!/usr/bin/env bash
-# Runs mac-app-release.yml's settings check and cask writer, and
-# tag-release.yml's settings check (extracted with yq, so the workflows stay
-# the only copy). Runs anywhere; the brew audit of a written cask is in
+# Runs mac-app-release.yml's settings check and cask writer (extracted with
+# yq, so the workflows stay the only copy). tag-release.yml's branch check is
+# in test-release-branch.sh. Runs anywhere; the brew audit of a written cask is in
 # test-audit-cask.sh (macOS).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 wf=$here/../.github/workflows/mac-app-release.yml
-tagwf=$here/../.github/workflows/tag-release.yml
 settings=$(yq '.jobs.settings.steps[] | select(.id == "s") | .run' "$wf")
 write=$(yq '.jobs.cask.steps[] | select(.id == "write") | .run' "$wf")
-branch=$(yq '.jobs.settings.steps[] | select(.id == "s") | .run' "$tagwf")
-[ -n "$settings" ] && [ -n "$write" ] && [ -n "$branch" ] || { echo "steps missing"; exit 1; }
+[ -n "$settings" ] && [ -n "$write" ] || { echo "steps missing"; exit 1; }
 
 fails=0
 t=$(mktemp -d)
@@ -121,14 +119,6 @@ same() { # <name> <go-release job> <mac-app-release job> <step name>
 same "the Developer ID import" sign-macos app "Import the Developer ID"
 same "the tap commit" publish-cask cask "Commit the cask in a clone of the tap"
 same "the tap push and its retry" publish-cask cask "Push to the tap"
-
-# --- tag-release.yml settings ----------------------------------------------
-if REF=refs/heads/master DEFAULT_BRANCH=master bash -c "$branch" > "$t/err" 2>&1; then
-  ok "tag-release: runs on the default branch"
-else fail "tag-release: runs on the default branch"; fi
-if REF=refs/heads/feature DEFAULT_BRANCH=master bash -c "$branch" > "$t/err" 2>&1; then
-  fail "tag-release: refuses another branch"
-else ok "tag-release: refuses another branch"; fi
 
 if [ "$fails" -ne 0 ]; then echo "$fails failed"; exit 1; fi
 echo "all passed"

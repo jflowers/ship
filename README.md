@@ -149,7 +149,7 @@ hold the released version instead, so every release needs a bump committed
 first.
 
 1. **Settings**: before anything is tagged, checks the run is on the default
-   branch and `version_from` is `tag` or `package`, decides whether to stage
+   branch (or a [release branch](#gh-ship)) and `version_from` is `tag` or `package`, decides whether to stage
    (below), and checks `npm_version` is new enough (11.5.1 to publish,
    11.15.0 to stage). Then it checks `package.json` on the commit about to
    be tagged:
@@ -264,7 +264,9 @@ on npm but has no tag yet.
 The front half of every ship release, for a repo whose assets no other ship
 workflow builds:
 
-1. **Settings**: the run is on the default branch.
+1. **Settings**: the run is on the default branch, or on a
+   `ship/release/<tag>` branch at a commit already on it (see
+   [`gh ship release`](#gh-ship)).
 2. **Preflight** (org-infra): semver, tag uniqueness, CI on HEAD, unreleased
    commits; creates the tag.
 3. **GitHub release**: created for the tag with generated notes (a
@@ -560,7 +562,8 @@ jobs:
 
 ### `cue-release.yml`: a CUE module on the CUE Central Registry
 
-1. **Settings**: the run is on the default branch, and the tag's major
+1. **Settings**: the run is on the default branch (or a
+   [release branch](#gh-ship)), and the tag's major
    version is the one `cue.mod/module.cue` names (`@v0` takes `v0.x.y`).
 2. **Preflight** (org-infra): semver, tag uniqueness, CI on HEAD,
    unreleased commits; creates the tag.
@@ -651,16 +654,33 @@ gh alias set ship '!'"$PWD"'/bin/gh-ship "$@"'
 - `gh ship status [owner/repo ...]`: each repo's latest release, the
   commits since it, the ship version `repos.yaml` records, and its last
   release run.
-- `gh ship release <owner/repo> <tag> [--yes] [--watch]`: checks what the
-  release's preflight will (the tag is semver, new and newer than the
-  latest; there are commits since it; every check run on the default
-  branch's HEAD has finished and none failed), asks, then runs the repo's release workflow (the one that
-  calls ship with a `tag` input) and prints the run. A macOS Actions job
-  that GitHub cancelled before any runner took it (no runner, no steps,
-  when hosted macOS capacity runs short) isn't counted as failed; it's
-  noted instead. One that ran and failed, or was cancelled while running,
-  still is. A check still queued or running refuses the release, and so
-  does a HEAD with no check runs: CI that hasn't spoken isn't green.
+- `gh ship release <owner/repo> <tag> [--sha <commit>] [--yes] [--watch]`:
+  checks what the release's preflight will (the tag is semver, new and
+  newer than the latest; there are commits since it; CI passed on the
+  commit), asks, then runs the repo's release workflow (the one that calls
+  ship with a `tag` input) and prints the run.
+
+  The commit is the newest on the default branch whose CI passed, walking
+  back from HEAD (at most `GH_SHIP_DEPTH`, 30, commits, and never past the
+  latest tag), or the one `--sha` names. So a branch that gets commits
+  faster than its CI finishes still releases: the newest green commit,
+  not HEAD. CI passed means each check the caller's `ci_checks` names
+  concluded `success`, as preflight checks it; with no `ci_checks`, every
+  check run finished and none failed. A check still queued or running, or a
+  commit with no check runs, isn't green: CI that hasn't spoken doesn't
+  release (`--sha` refuses it; the walk back passes over it). A macOS Actions job that GitHub
+  cancelled before any runner took it (no runner, no steps, when hosted
+  macOS capacity runs short) isn't counted as failed; it's noted instead.
+  One that ran and failed, or was cancelled while running, still is.
+
+  `workflow_dispatch` takes a branch, not a commit, so for a commit older
+  than HEAD it pushes a `ship/release/<tag>` branch there, runs the
+  workflow on it, and deletes the branch once the run has started (the run
+  has pinned the commit). The settings job of `tag-release.yml`,
+  `npm-release.yml` and `cue-release.yml` takes such a branch only when its
+  commit is already on the default branch; `go-release.yml` takes any
+  branch. A caller that pins one of those three before v0.14.0 can only
+  release HEAD, and `gh ship` says so instead of pushing a branch.
 - `gh ship secrets [args]`: `scripts/secrets-sync.sh`.
 
 ## Develop

@@ -20,6 +20,10 @@
 #           also gets that tap's token as HOMEBREW_TAP_TOKEN.
 # release:  when its release is due, over the `release:` defaults below;
 #           `off` never proposes one.
+# environments: the protected environments its release job waits on whose
+#           review gh-hud gives a run it cut for you (jflowers/gh-hud#829);
+#           the workflow needs a `nonce` input in its run-name. Absent = every
+#           review stays yours on GitHub.
 
 taps:
   jflowers: jflowers/homebrew-tools
@@ -168,7 +172,9 @@ repos:
       was the first release through this workflow: cut from gh-hud's Mac
       app, approved by hand, published to PyPI with the GitHub release
       after it (wheel, sdist, SBOM and PyPI's .publish.attestation files).
-      gh-hud approving the releases it cuts: jflowers/gh-hud#829
+      gh-hud approving the releases it cuts: jflowers/gh-hud#829 (needs
+      the nonce input, zero-dot-force/snake-eyes#76)
+    environments: [release]
     deps: deps-automerge.yml # zero-dot-force/snake-eyes#43
   zero-dot-force/reading-stone:
     kinds: [npm]

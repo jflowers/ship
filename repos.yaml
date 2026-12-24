@@ -164,7 +164,10 @@ repos:
       only once PyPI has it (github_release: false). PyPI's trusted
       publisher names release.yml and the `release` environment. v0.2.0
       failed (it rebuilt 0.1.0, the version then hard-coded); its tag
-      stays, its empty GitHub release was deleted, so the next is v0.2.1.
+      stays and its empty GitHub release was deleted. v0.2.1 (2026-12-24)
+      was the first release through this workflow: cut from gh-hud's Mac
+      app, approved by hand, published to PyPI with the GitHub release
+      after it (wheel, sdist, SBOM and PyPI's .publish.attestation files).
       gh-hud approving the releases it cuts: jflowers/gh-hud#829
     deps: deps-automerge.yml # zero-dot-force/snake-eyes#43
   zero-dot-force/reading-stone:

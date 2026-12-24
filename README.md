@@ -657,6 +657,43 @@ release stays a person's call. `scripts/sync-check.sh` fails on a key it
 doesn't know, a `max_age` that isn't `Nw`, `Nd` or `Nh`, or a count below
 1, because gh-hud can't read `repos.yaml` at all past a bad block.
 
+## Gated releases
+
+A caller whose release job runs in a protected environment with a required
+reviewer (snake-eyes' `publish` job, in `release`) waits for that review on
+every release. gh-hud gives it for a release it cut for you, and only then
+(jflowers/gh-hud#829). For that, the caller's workflow takes an optional
+`nonce` input and puts it in its run name, so gh-hud can tell the run it
+started from another dispatch of the same commit:
+
+```yaml
+name: release
+run-name: release ${{ inputs.tag }} ${{ inputs.nonce }}
+on:
+  workflow_dispatch:
+    inputs:
+      tag: { required: true, type: string }
+      nonce: { required: false, type: string, default: "" }
+```
+
+and `repos.yaml` names the environments gh-hud may review for it:
+
+```yaml
+repos:
+  zero-dot-force/snake-eyes:
+    environments: [release]
+```
+
+The nonce isn't a secret; it only names the run. gh-hud also checks that you
+dispatched the run, that the tag points at the commit it planned, and that no
+earlier job failed. A run started any other way (`gh ship release`, the
+Actions tab, someone else) still waits for your review, which gh-hud shows
+you to give there or on GitHub. Without the input, or without
+`environments`, every review stays yours. A dispatch by hand needs no nonce:
+`gh workflow run release.yml -f tag=v1.2.3` names the run `release v1.2.3`.
+The environment keeps its required reviewer, with self-review allowed, or
+gh-hud's approval (as you) is refused.
+
 ## Sync check
 
 `scripts/sync-check.sh` checks every repo in `repos.yaml` against its own

@@ -290,7 +290,7 @@ Adds a Mac app to a release `tag-release.yml` made:
    `spctl`, and uploaded as `<zip_prefix>_<version>.zip` (`<repo>-app` by
    default), replacing any earlier upload.
 3. **Publish cask**: writes `Casks/<cask>.rb` for that zip (`desc`,
-   `homepage`, and `depends_on macos: ">= :<macos>"` when `macos` is set),
+   `homepage`, and `depends_on macos: :<macos>`, the oldest macOS it runs on, when `macos` is set),
    then commits, audits and pushes it as `go-release.yml` does. Skipped
    without a `tap`, and for a prerelease tag.
 

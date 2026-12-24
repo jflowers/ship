@@ -314,7 +314,7 @@ jobs:
             echo "  end"
             echo
             if [ -n "$MACOS" ]; then
-              echo "  depends_on macos: \">= :$MACOS\""
+              echo "  depends_on macos: :$MACOS"
               echo
             fi
             echo "  app \"$(basename "$APP")\""

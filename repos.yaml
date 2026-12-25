@@ -172,7 +172,8 @@ repos:
       was the first release through this workflow: cut from gh-hud's Mac
       app, approved by hand, published to PyPI with the GitHub release
       after it (wheel, sdist, SBOM and PyPI's .publish.attestation files).
-      gh-hud approving the releases it cuts: jflowers/gh-hud#829 (needs
+      v0.2.2 (2026-12-25), from 873360d, also approved by hand: its run
+      name had no nonce, so gh-hud left it to the reviewer. gh-hud approving the releases it cuts: jflowers/gh-hud#829 (needs
       the nonce input, zero-dot-force/snake-eyes#76)
     environments: [release]
     deps: deps-automerge.yml # zero-dot-force/snake-eyes#43

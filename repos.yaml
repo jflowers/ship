@@ -201,14 +201,14 @@ repos:
 
   # --- jflowers ---
   jflowers/get-out:
-    kinds: [go-cli, cask]
+    kinds: [go-cli]
     secrets: [macos-sign]
-    tap: jflowers/homebrew-tools
-    workflow: go-release.yml@v0.13.0 # jflowers/get-out#175
+    workflow: go-release.yml@v0.13.0 # jflowers/get-out#175, #295
     notes: >-
-      no go_install check: the module path has no /v2 suffix, so mise
-      installs from the release assets; tap_install_check runs
-      `get-out --version` from the tap
+      private, so no cask (brew downloads release assets without
+      credentials) and no go_install check (it installs from the public
+      module proxy); mise builds it from source over SSH
+    mise: go:github.com/jflowers/get-out/v2/cmd/get-out
     checks: ["CI OK"] # ci.yml's always-run aggregate gate (jflowers/get-out#17); scope skips build-and-test on chore PRs, so the gate is the required check
   jflowers/gh-hud:
     kinds: [go-cli, mac-app, cask, android-apk]

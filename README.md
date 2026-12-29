@@ -452,8 +452,10 @@ are all:
 
 - **learnings**: regular `.md` files under `learnings_dir`
   (`.uf/dewey/learnings/`), from anyone, or
-- **toolkit**: under `toolkit_paths` (`.opencode/`, space-separated), in a
-  PR `toolkit_author` (`jflowers`) opened from a `chore/toolkit-*` branch.
+- **toolkit**: under `toolkit_paths` (space-separated; `.opencode/` and
+  `.uf/schemas/` by default), in a PR `toolkit_author` (`jflowers`) opened
+  from a `chore/toolkit-*` branch. The rest of `.uf/` is repo config, so a
+  rollout that changes it runs the full CI.
 
 Everything else is `'true'`: pushes, other files, renames into those
 directories, symlinks, submodules, `..`, and anything it can't parse.

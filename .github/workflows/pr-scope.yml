@@ -9,7 +9,9 @@
 #              markdown agents read)
 #   toolkit    toolkit_author opened it from a chore/toolkit-* branch, and
 #              every file is under one of toolkit_paths (gh-hud's toolkit
-#              rollouts: each tool's `init` output at a released version)
+#              rollouts: each tool's `init` output at a released version).
+#              By default that is .opencode/ and .uf/schemas/, the JSON
+#              schemas uf's plugins read; the rest of .uf/ is repo config
 #
 # Anything else, a push, or anything it doesn't understand is code == 'true'
 # (scope 'full'): it fails closed. Callers gate their expensive jobs on it
@@ -36,7 +38,7 @@ on:
       toolkit_paths:
         description: Space-separated directories (trailing slash) a toolkit scaffold may change; empty turns the toolkit rule off.
         type: string
-        default: .opencode/
+        default: .opencode/ .uf/schemas/
       toolkit_author:
         description: The login gh-hud's toolkit rollouts open PRs as.
         type: string

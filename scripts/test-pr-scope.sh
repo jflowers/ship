@@ -8,6 +8,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 wf=$here/../.github/workflows/pr-scope.yml
 step=$(yq '.jobs.scope.steps[] | select(.id == "detect") | .run' "$wf")
 [ -n "$step" ] || { echo "no detect step in $wf"; exit 1; }
+# The cases run with the workflow's own default, so they test what callers get.
+toolkit_paths=$(yq '.on.workflow_call.inputs.toolkit_paths.default' "$wf")
 
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
@@ -38,7 +40,7 @@ check() {
   env -i PATH="$t/bin:/usr/bin:/bin" GITHUB_OUTPUT="$t/out" \
     EVENT_NAME=pull_request HEAD_SHA=head FAKE_PARENT=head \
     HEAD_REF=chore/toolkit-uf-0.23.0 AUTHOR=jflowers \
-    LEARNINGS_DIR=$L/ TOOLKIT_PATHS=.opencode/ TOOLKIT_AUTHOR=jflowers \
+    LEARNINGS_DIR=$L/ TOOLKIT_PATHS="$toolkit_paths" TOOLKIT_AUTHOR=jflowers \
     FAKE_DIFF="$diff" "$@" bash -c "$step" >"$t/log" 2>&1 || status=$?
   if [ "$status" != 0 ]; then
     got=error
@@ -68,6 +70,12 @@ check "learnings off" true/full "$(add $L/a.md)" LEARNINGS_DIR= HEAD_REF=feat/x
 # Toolkit rollouts.
 check "toolkit scaffold" false/toolkit "$(mod .opencode/commands/uf.review-pr.md; add .opencode/lib/x.ts; del .opencode/skills/old/SKILL.md)"
 check "toolkit, nested dir" false/toolkit "$(add .opencode/uf/packs/meta-prompt.md)"
+check "toolkit, new schema" false/toolkit "$(mod .opencode/a.md; add .uf/schemas/review-dispatch/v1.1.0.schema.json)"
+check "toolkit, only a schema" false/toolkit "$(mod .uf/schemas/review-matrix/v3.schema.json)"
+check "toolkit touches uf config" true/full "$(mod .opencode/a.md; mod .uf/review-matrix.yaml)"
+check "toolkit schemas look-alike" true/full "$(add .uf/schemas-old/a.json)"
+check "schema, someone else" true/full "$(add .uf/schemas/a.json)" AUTHOR=mallory
+check "schema, other branch" true/full "$(add .uf/schemas/a.json)" HEAD_REF=feat/schemas
 check "toolkit, several paths" false/toolkit "$(add .opencode/a.md; mod .uf/config.yaml)" TOOLKIT_PATHS=".opencode/ .uf/"
 check "toolkit touches code" true/full "$(mod .opencode/a.md; mod main.go)"
 check "toolkit touches workflow" true/full "$(mod .github/workflows/ci.yml)"
